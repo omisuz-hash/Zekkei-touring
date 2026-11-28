@@ -155,6 +155,15 @@ def cmd_selftest():
     assert dups == [] and conflicts == []
     st.save_name_conflicts([("道A", "道B", 0.1)])
     assert st.name_conflicts()[0]["name_a"] == "道A"
+    # チャンネルの新着の拾い直し: 確認日の無いもの・古いものだけが対象になり、確認後は間隔があくまで外れる
+    st.bump_channel("chA", "A", True)
+    assert st.channels_to_recheck(7, 10) == []          # 投稿一覧を未取得のものは対象外
+    st.db.execute("update channels set crawled=1 where id='chA'")
+    assert [c["id"] for c in st.channels_to_recheck(7, 10)] == ["chA"]
+    st.mark_channel_crawled("chA")
+    assert st.channels_to_recheck(7, 10) == []
+    st.db.execute("update channels set checked_at=date('now','localtime','-8 days') where id='chA'")
+    assert [c["id"] for c in st.channels_to_recheck(7, 10)] == ["chA"]
     tmp = "out/_selftest.sql"
     os.makedirs("out", exist_ok=True)
     assert export_sql(st, tmp) == 1

@@ -111,6 +111,10 @@ class Store:
         vcols = {r[1] for r in self.db.execute("pragma table_info(videos)")}
         if "spots_done" not in vcols:
             self.db.execute("alter table videos add column spots_done integer default 0")
+        # 投稿一覧を最後に見た日（新着の拾い直し用。後から追加された）
+        ccols = {r[1] for r in self.db.execute("pragma table_info(channels)")}
+        if "checked_at" not in ccols:
+            self.db.execute("alter table channels add column checked_at text")
         self.db.commit()
 
     # --- quota
@@ -176,8 +180,15 @@ class Store:
         return [dict(r) for r in self.db.execute("select * from channels where crawled=0 and hits>=? order by hits desc limit ?", (min_hits, limit))]
 
     def mark_channel_crawled(self, channel_id: str):
-        self.db.execute("update channels set crawled=1 where id=?", (channel_id,))
+        self.db.execute("update channels set crawled=1, checked_at=date('now','localtime') where id=?", (channel_id,))
         self.db.commit()
+
+    def channels_to_recheck(self, interval_days: int = 7, limit: int = 100) -> list[dict]:
+        """投稿一覧を取得済みのチャンネルのうち、前回の確認から interval_days 日以上たったもの。
+        一度も確認日が入っていないもの（この仕組みの導入前に取得した分）を先に、次いで古い順"""
+        return [dict(r) for r in self.db.execute(
+            "select * from channels where crawled=1 and (checked_at is null or checked_at <= date('now','localtime',?)) "
+            "order by checked_at is not null, checked_at, hits desc limit ?", (f"-{int(interval_days)} days", limit))]
 
     # --- roads
     def upsert_road(self, key: str, road: dict, video_id: str) -> int:

@@ -79,6 +79,19 @@ class Pipeline:
                     log(f"チャンネル「{ch['title']}」: {len(ids)} 本（新規 {n}）")
                 self.store.mark_channel_crawled(ch["id"])
                 self._spend_yt()
+            # 取得済みのチャンネルは、間隔をあけて最新の投稿だけ見直す（新着の拾い直し）
+            rechecked = fresh = 0
+            for ch in self.store.channels_to_recheck(self.cfg.channel_recheck_days, self.cfg.channel_rechecks_per_run):
+                pl = self.yt.channel_uploads_playlist(ch["id"])
+                if pl:
+                    ids = self.yt.playlist_video_ids(pl, 50)
+                    fresh += self.store.add_discovered([{"id": i, "channel_id": ch["id"], "channel": ch["title"]} for i in ids], f"channel:{ch['title']}")
+                self.store.mark_channel_crawled(ch["id"])
+                self._spend_yt()
+                rechecked += 1
+            if rechecked:
+                found += fresh
+                log(f"チャンネルの新着確認: {rechecked} チャンネル（新規 {fresh} 本）")
         except QuotaExceeded as e:
             log(f"停止: {e}")
         return found
