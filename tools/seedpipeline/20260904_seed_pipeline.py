@@ -155,6 +155,11 @@ def cmd_selftest():
     assert dups == [] and conflicts == []
     st.save_name_conflicts([("道A", "道B", 0.1)])
     assert st.name_conflicts()[0]["name_a"] == "道A"
+    # まとまった失敗（API 側の障害）だけを抽出対象に戻し、個別の失敗は残す
+    for i in range(25):
+        st.add_discovered([{"id": f"f{i}", "title": "t", "channel": "c", "channel_id": "ch"}], "test")
+        st.set_status(f"f{i}", "failed", "HTTP 403: key" if i < 24 else "HTTP 400: bad")
+    assert st.restore_mass_failures(20) == 24 and st.stats().get("videos_failed") == 1
     # チャンネルの新着の拾い直し: 確認日の無いもの・古いものだけが対象になり、確認後は間隔があくまで外れる
     st.bump_channel("chA", "A", True)
     assert st.channels_to_recheck(7, 10) == []          # 投稿一覧を未取得のものは対象外

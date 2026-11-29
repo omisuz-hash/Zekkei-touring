@@ -157,6 +157,15 @@ class Store:
                         (status, reason, json.dumps(extracted, ensure_ascii=False) if extracted is not None else None, video_id))
         self.db.commit()
 
+    def restore_mass_failures(self, min_count: int = 20) -> int:
+        """同じ種類のエラー（理由の先頭 8 文字 = 「HTTP 403」など）で min_count 本以上まとめて失敗した動画を、
+        抽出対象（fetched）に戻す。まとまった失敗は動画側ではなく API 側の障害とみなす"""
+        n = 0
+        for r in self.db.execute("select substr(reason,1,8) p, count(*) c from videos where status='failed' and reason is not null group by p having c>=?", (min_count,)).fetchall():
+            n += self.db.execute("update videos set status='fetched', reason=null where status='failed' and substr(reason,1,8)=?", (r["p"],)).rowcount
+        self.db.commit()
+        return n
+
     def video(self, video_id: str) -> dict | None:
         r = self.db.execute("select * from videos where id=?", (video_id,)).fetchone()
         return dict(r) if r else None

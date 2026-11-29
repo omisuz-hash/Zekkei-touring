@@ -128,6 +128,8 @@ class Pipeline:
         return done
 
     # 3. 抽出 ------------------------------------------------------------
+    MAX_EXTRACT_FAILURE_STREAK = 5
+
     def extract(self, limit: int | None = None, video_analyses: int | None = None) -> int:
         self.cfg.require("gemini_api_key")
         limit = limit or self.cfg.max_videos_per_run
@@ -135,6 +137,14 @@ class Pipeline:
         used_va = self.store.quota()["video_analyses"]
         n_roads = 0
         self.rate_limited = False
+        # Gemini 側の障害（キーの失効・請求設定など）が続いているあいだは、同じ実行の中で繰り返し試さない
+        if getattr(self, "extract_blocked", False):
+            return 0
+        # 過去の障害でまとめて失敗になった動画は、動画側の問題ではないので抽出対象に戻す
+        restored = self.store.restore_mass_failures()
+        if restored:
+            log(f"過去の障害で失敗になっていた {restored} 本を抽出対象に戻しました")
+        streak: list[str] = []  # 連続して失敗した動画
         for v in self.store.videos_by_status("fetched", limit):
             if self.out_of_time(): break
             v["chapters"] = json.loads(v["chapters"] or "[]")
@@ -167,6 +177,7 @@ class Pipeline:
                 self.store.set_status(v["id"], status, f"{len(roads)} roads", res)
                 self.store.bump_channel(v["channel_id"], v["channel"], bool(roads))
                 log(f"抽出 {v['title'][:40]} → {len(roads)} 本")
+                streak = []
             except HTTPError as e:
                 if e.status == 429:
                     log("Gemini の利用枠に達したため抽出を中断します")
@@ -177,6 +188,14 @@ class Pipeline:
                     break
                 self.store.set_status(v["id"], "failed", str(e)[:200])
                 log(f"失敗 {v['id']}: {e}")
+                streak.append(v["id"])
+                if len(streak) >= self.MAX_EXTRACT_FAILURE_STREAK:
+                    # 動画ごとの問題ではなく Gemini 側の障害。残りを失敗にせず、次回の実行でやり直す
+                    for vid in streak:
+                        self.store.set_status(vid, "fetched")
+                    self.extract_blocked = True
+                    log(f"!! Gemini の呼び出しが {len(streak)} 本続けて失敗したため抽出を中断します（API キーの失効や請求設定を確認してください）: {str(e)[:200]}")
+                    break
         return n_roads
 
     # 4. 形状づけ ---------------------------------------------------------
