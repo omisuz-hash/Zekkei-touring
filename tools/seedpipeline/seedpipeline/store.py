@@ -111,6 +111,10 @@ class Store:
         vcols = {r[1] for r in self.db.execute("pragma table_info(videos)")}
         if "spots_done" not in vcols:
             self.db.execute("alter table videos add column spots_done integer default 0")
+        # 投稿一覧を最後に見た日（新着の拾い直し用。後から追加された）
+        ccols = {r[1] for r in self.db.execute("pragma table_info(channels)")}
+        if "checked_at" not in ccols:
+            self.db.execute("alter table channels add column checked_at text")
         self.db.commit()
 
     # --- quota
@@ -153,6 +157,15 @@ class Store:
                         (status, reason, json.dumps(extracted, ensure_ascii=False) if extracted is not None else None, video_id))
         self.db.commit()
 
+    def restore_mass_failures(self, min_count: int = 20) -> int:
+        """同じ種類のエラー（理由の先頭 8 文字 = 「HTTP 403」など）で min_count 本以上まとめて失敗した動画を、
+        抽出対象（fetched）に戻す。まとまった失敗は動画側ではなく API 側の障害とみなす"""
+        n = 0
+        for r in self.db.execute("select substr(reason,1,8) p, count(*) c from videos where status='failed' and reason is not null group by p having c>=?", (min_count,)).fetchall():
+            n += self.db.execute("update videos set status='fetched', reason=null where status='failed' and substr(reason,1,8)=?", (r["p"],)).rowcount
+        self.db.commit()
+        return n
+
     def video(self, video_id: str) -> dict | None:
         r = self.db.execute("select * from videos where id=?", (video_id,)).fetchone()
         return dict(r) if r else None
@@ -176,8 +189,15 @@ class Store:
         return [dict(r) for r in self.db.execute("select * from channels where crawled=0 and hits>=? order by hits desc limit ?", (min_hits, limit))]
 
     def mark_channel_crawled(self, channel_id: str):
-        self.db.execute("update channels set crawled=1 where id=?", (channel_id,))
+        self.db.execute("update channels set crawled=1, checked_at=date('now','localtime') where id=?", (channel_id,))
         self.db.commit()
+
+    def channels_to_recheck(self, interval_days: int = 7, limit: int = 100) -> list[dict]:
+        """投稿一覧を取得済みのチャンネルのうち、前回の確認から interval_days 日以上たったもの。
+        一度も確認日が入っていないもの（この仕組みの導入前に取得した分）を先に、次いで古い順"""
+        return [dict(r) for r in self.db.execute(
+            "select * from channels where crawled=1 and (checked_at is null or checked_at <= date('now','localtime',?)) "
+            "order by checked_at is not null, checked_at, hits desc limit ?", (f"-{int(interval_days)} days", limit))]
 
     # --- roads
     def upsert_road(self, key: str, road: dict, video_id: str) -> int:

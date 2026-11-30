@@ -35,6 +35,10 @@ class Config:
     time_budget_min: int = field(default_factory=lambda: int(_env("SEED_TIME_BUDGET_MIN", "180")))
     # 当たりチャンネルの投稿一覧を 1 回の実行でたどる数
     channels_per_run: int = field(default_factory=lambda: int(_env("SEED_CHANNELS_PER_RUN", "5")))
+    # 取得済みチャンネルの新着を拾い直す数/実行と、同じチャンネルを見直す間隔（日）。
+    # 1 チャンネル 2 ユニット（最新 50 本のみ）。0 で拾い直しを止める
+    channel_rechecks_per_run: int = field(default_factory=lambda: int(_env("SEED_CHANNEL_RECHECKS", "100")))
+    channel_recheck_days: int = field(default_factory=lambda: int(_env("SEED_CHANNEL_RECHECK_DAYS", "7")))
     # 動画の長さ（秒）。短すぎる（Shorts）と長すぎる（生配信）は除外
     min_duration_s: int = 180
     max_duration_s: int = 3 * 3600
