@@ -23,6 +23,8 @@ struct RoadDetailView: View {
     @State private var showDeleteMine = false
     @State private var editingRating: RoadRating?
     @State private var isDeletingMine = false
+    /// 走行記録なしで、この道に評価を投稿する
+    @State private var showRate = false
 
     private var unlocked: Bool { app.isUnlocked(road) }
 
@@ -61,6 +63,9 @@ struct RoadDetailView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
+                    if myRating == nil {
+                        Button { rateTapped() } label: { Label("この道を評価する", systemImage: "star.bubble") }
+                    }
                     Button { addMediaTapped() } label: { Label("写真・動画を追加", systemImage: "photo.badge.plus") }
                     if let mine = myRating {
                         Button { editingRating = mine } label: { Label("自分の評価を直す", systemImage: "square.and.pencil") }
@@ -105,6 +110,16 @@ struct RoadDetailView: View {
                 media = added + media
                 Task { if let fresh = try? await app.backend.road(id: road.id) { road = fresh } }
             }
+        }
+        .sheet(isPresented: $showRate) {
+            RateRoadView(road: road) {
+                Task {
+                    ratings = (try? await app.backend.ratings(for: road.id)) ?? []
+                    media = (try? await app.backend.media(for: road.id)) ?? []
+                    if let fresh = try? await app.backend.road(id: road.id) { road = fresh }
+                }
+            }
+            .environmentObject(app)
         }
         .sheet(item: $editingRating) { r in
             EditRatingView(rating: r) {
@@ -371,7 +386,7 @@ struct RoadDetailView: View {
                 }
                 .buttonStyle(PrimaryButtonStyle())
                 .disabled(app.creditBalance <= 0)
-                Text("評価の内訳・立ち寄りスポットの場所・Google マップへのナビが見られます。\n絶景道を投稿すると閲覧枠が増えます。")
+                Text("評価の内訳・立ち寄りスポットの場所・Google マップへのナビが見られます。\n走った記録から絶景道を投稿すると閲覧枠が増えます。")
                     .font(.system(size: 11)).foregroundStyle(ZK.caption).multilineTextAlignment(.center)
                 Text("閲覧枠は毎月 10 つ補充されます").font(.system(size: 11)).foregroundStyle(ZK.disabled)
             } else {
@@ -439,9 +454,22 @@ struct RoadDetailView: View {
             }
         }
         VStack(alignment: .leading, spacing: 8) {
-            CaptionLabel(text: "コメント \(ratings.count)")
+            HStack(alignment: .firstTextBaseline) {
+                CaptionLabel(text: "コメント \(ratings.count)")
+                Spacer(minLength: 8)
+                if myRating == nil {
+                    Button { rateTapped() } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "star.bubble").font(.system(size: 11, weight: .semibold))
+                            Text("この道を評価する").font(.system(size: 12, weight: .semibold))
+                        }
+                        .foregroundStyle(ZK.accent)
+                    }
+                }
+            }
             if ratings.isEmpty {
-                Text("まだコメントはありません").font(.system(size: 13)).foregroundStyle(ZK.caption)
+                Text("まだコメントはありません。走った記録がなくても、知っている道なら評価を残せます。")
+                    .font(.system(size: 13)).lineSpacing(4).foregroundStyle(ZK.caption)
             }
             ForEach(ratings) { r in
                 VStack(alignment: .leading, spacing: 6) {
@@ -520,6 +548,10 @@ struct RoadDetailView: View {
     /// 写真・動画の追加。ログインは必要だが、走行記録は無くてよい
     private func addMediaTapped() {
         if app.isSignedIn { showAddMedia = true } else { showSignIn = true }
+    }
+
+    private func rateTapped() {
+        if app.isSignedIn { showRate = true } else { showSignIn = true }
     }
 
     /// この道に付けた自分の評価（あれば）
