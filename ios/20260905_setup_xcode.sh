@@ -4,6 +4,8 @@
 #   ./20260905_setup_xcode.sh --no-open  Xcode を開かない（コンパイル結果だけ見る）
 #   ./20260905_setup_xcode.sh --no-apple-signin   無料の Apple ID で署名エラーが出るときに、Apple でサインインの機能を外して生成
 #   ./20260905_setup_xcode.sh --run      Xcode の画面操作なしで、シミュレータを起動してアプリを入れて開く（署名不要）
+#   ./20260905_setup_xcode.sh --device   接続した iPhone に入れて開く（Team ID が必要）
+#     ログイン（Apple / Google）や課金はシミュレータでは動かないため、それらの確認はこちらを使う
 #   ./20260905_setup_xcode.sh --archive  配布用に書き出す（TestFlight へ送る .ipa を作る）。Team ID が必要
 #   ./20260905_setup_xcode.sh --team XXXXXXXXXX   Team ID を登録して保存する（初回のみ。以後は省略可）
 #   ./20260905_setup_xcode.sh --run --sim "iPhone 17 Pro Max"   端末を指定して起動する（App Store 用の画面写真を撮るとき）
@@ -38,13 +40,14 @@ EOS
 
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 cd "$(dirname "$0")"
-OPEN=1; APPLE=1; RUN=0; ARCHIVE=0; SIMNAME=""
+OPEN=1; APPLE=1; RUN=0; ARCHIVE=0; DEVICE=0; SIMNAME=""
 TEAMFILE="$HOME/.zekkei_ios"
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --no-open) OPEN=0 ;;
     --no-apple-signin) APPLE=0 ;;
     --run) RUN=1; OPEN=0 ;;
+    --device) DEVICE=1; OPEN=0 ;;
     --sim) SIMNAME="${2:-}"; shift ;;
     --archive) ARCHIVE=1; OPEN=0 ;;
     --team) shift; printf 'ZEKKEI_TEAM_ID=%s\n' "${1:-}" > "$TEAMFILE"; chmod 600 "$TEAMFILE"; echo "Team ID を保存しました: $TEAMFILE" ;;
@@ -189,6 +192,47 @@ PL
   echo "  A) Xcode の Organizer から:  open build/ZekkeiTouring.xcarchive"
   echo "  B) コマンドで送る（App Store Connect の App 用パスワードが必要）:"
   echo "     xcrun altool --upload-app -f \"$IPA\" -t ios -u あなたのAppleID -p アプリ用パスワード"
+  exit 0
+fi
+
+if [[ $DEVICE -eq 1 ]]; then
+  echo "== 5/5 接続した iPhone で起動 =="
+  [[ -n "$TEAM_ID" ]] || { echo "Team ID が未登録です。先に ./20260905_setup_xcode.sh --team XXXXXXXXXX を実行してください。"; exit 1; }
+  # 接続中の実機を 1 台選ぶ。複数あるときは最初の 1 台
+  DJSON="$(mktemp)"
+  xcrun devicectl list devices --json-output "$DJSON" >/dev/null 2>&1 || true
+  UDID="$(python3 - "$DJSON" <<'PYEOF'
+import json, sys
+try:
+    d = json.load(open(sys.argv[1]))
+except Exception:
+    sys.exit(0)
+for dev in d.get("result", {}).get("devices", []):
+    props = dev.get("deviceProperties", {}) or {}
+    conn = (dev.get("connectionProperties", {}) or {}).get("tunnelState", "")
+    if props.get("osVersionNumber") and conn in ("connected", "available"):
+        print(dev.get("identifier", "")); break
+PYEOF
+)"
+  rm -f "$DJSON"
+  if [[ -z "$UDID" ]]; then
+    echo "接続中の iPhone が見つかりません。"
+    echo "  ・ケーブルで Mac につなぐ（初回は iPhone 側で「このコンピュータを信頼」を選ぶ）"
+    echo "  ・iPhone の 設定 → プライバシーとセキュリティ → デベロッパモード を有効にする"
+    echo "  ・確認: xcrun devicectl list devices"
+    exit 1
+  fi
+  echo "端末: $UDID"
+  xcodebuild -project ZekkeiTouring.xcodeproj -scheme ZekkeiTouring -destination "id=$UDID" -configuration Debug \
+    -derivedDataPath build/DerivedData DEVELOPMENT_TEAM="$TEAM_ID" -allowProvisioningUpdates build 2>&1 \
+    | tee build/last_device_build.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" | sort -u
+  grep -q "BUILD SUCCEEDED" build/last_device_build.log || { echo "== コンパイルに失敗しました（build/last_device_build.log を確認）=="; exit 1; }
+  APP="$(find build/DerivedData -name 'ZekkeiTouring.app' -path '*iphoneos*' | head -1)"
+  [[ -n "$APP" ]] || { echo "アプリの生成物が見つかりません（build/last_device_build.log を確認）"; exit 1; }
+  xcrun devicectl device install app --device "$UDID" "$APP" >/dev/null \
+    && xcrun devicectl device process launch --device "$UDID" com.zekkeido.app >/dev/null \
+    && echo "iPhone で起動しました。"
+  echo "うまく入らないときは、Xcode を開いて iPhone を選び、再生ボタンで実行してください。"
   exit 0
 fi
 
