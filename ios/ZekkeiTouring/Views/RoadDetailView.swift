@@ -114,6 +114,8 @@ struct RoadDetailView: View {
         .sheet(isPresented: $showRate) {
             RateRoadView(road: road) {
                 Task {
+                    // 投稿するとこの道は解放されるため、解放の状態ごと取り直す
+                    await app.refreshAccount()
                     ratings = (try? await app.backend.ratings(for: road.id)) ?? []
                     media = (try? await app.backend.media(for: road.id)) ?? []
                     if let fresh = try? await app.backend.road(id: road.id) { road = fresh }
@@ -150,9 +152,13 @@ struct RoadDetailView: View {
             let extra = await SpotFinder.nearby(road: road, excluding: fromVideos)
             if !extra.isEmpty { spots = fromVideos + extra }
         }
+        // 評価は、解放の前でも読み込む。自分が投稿済みかを判定するために要る。
+        // 画面に出すかどうかは unlockedContent 側で分ける
+        .task(id: road.id) {
+            ratings = (try? await app.backend.ratings(for: road.id)) ?? []
+        }
         .task(id: unlocked) {
             guard unlocked else { return }
-            ratings = (try? await app.backend.ratings(for: road.id)) ?? []
             media = (try? await app.backend.media(for: road.id)) ?? []
         }
         .preferredColorScheme(.dark)
@@ -389,6 +395,21 @@ struct RoadDetailView: View {
                 Text("評価の内訳・立ち寄りスポットの場所・Google マップへのナビが見られます。\n走った記録から絶景道を投稿すると閲覧枠が増えます。")
                     .font(.system(size: 11)).foregroundStyle(ZK.caption).multilineTextAlignment(.center)
                 Text("閲覧枠は毎月 10 つ補充されます").font(.system(size: 11)).foregroundStyle(ZK.disabled)
+                // 投稿は貢献であり、枠を使わせる筋合いがない。
+                // 投稿するとこの道は解放されるため、枠が無い人の出口にもなる
+                if myRating == nil {
+                    Divider().overlay(ZK.border).padding(.vertical, 2)
+                    Button { rateTapped() } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "star.bubble").font(.system(size: 13, weight: .semibold))
+                            Text("この道を知っている — 評価を書く").font(.system(size: 14, weight: .bold))
+                        }
+                        .foregroundStyle(ZK.accent)
+                    }
+                    Text("走った記録がなくても書けます。書くとこの道は枠を使わずに見られます")
+                        .font(.system(size: 11)).lineSpacing(3).foregroundStyle(ZK.caption)
+                        .multilineTextAlignment(.center)
+                }
             } else {
                 Button("ログインして見る") { showSignIn = true }.buttonStyle(PrimaryButtonStyle())
             }
