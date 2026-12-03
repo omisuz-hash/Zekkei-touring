@@ -142,7 +142,7 @@ struct RateRoadView: View {
                 .buttonStyle(PrimaryButtonStyle(height: 54, radius: 16, font: .system(size: 17, weight: .bold)))
                 .disabled(isSubmitting)
                 .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
-                Text("走った記録がなくても投稿できます。\n同じ道へは一人 1 件まで。後から直せます")
+                Text("走った記録がなくても投稿できます。同じ道へは一人 1 件まで。後から直せます。\n書くとこの道は枠を使わずに見られますが、枠は増えません。")
                     .font(.system(size: 11)).foregroundStyle(ZK.caption)
                     .multilineTextAlignment(.center).frame(maxWidth: .infinity)
                     .listRowBackground(Color.clear)

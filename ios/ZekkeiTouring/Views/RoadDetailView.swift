@@ -406,7 +406,7 @@ struct RoadDetailView: View {
                         }
                         .foregroundStyle(ZK.accent)
                     }
-                    Text("走った記録がなくても書けます。書くとこの道は枠を使わずに見られます")
+                    Text("走った記録がなくても投稿できます。\n書くとこの道は枠を使わずに見られますが、枠は増えません。")
                         .font(.system(size: 11)).lineSpacing(3).foregroundStyle(ZK.caption)
                         .multilineTextAlignment(.center)
                 }
