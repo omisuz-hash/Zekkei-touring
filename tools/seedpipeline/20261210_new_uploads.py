@@ -129,14 +129,20 @@ def main() -> int:
             from seedpipeline.config import Config
             from seedpipeline.pipeline import Pipeline
             cfg = Config()
-            cfg.require("youtube_api_key", "gemini_api_key", "google_maps_api_key")
+            # 形状付けのキーは GOOGLE_MAPS_API_KEY 一本でも、Geocoding と Routes に
+            # 分けてあっても良い。各段階は必要になった時点で自分で確かめる
+            cfg.require("youtube_api_key", "gemini_api_key")
+            if not (cfg.google_geocoding_api_key and cfg.google_routes_api_key):
+                print("  （地図のキーが未設定のため、形状とスポットは飛ばします）")
             p = Pipeline(cfg)
             items = [{"id": r["URL"].rsplit("=", 1)[-1], "title": r["題名"], "channel": r["チャンネル"]}
                      for r in fresh]
             n = p.store.add_discovered(items, "watch:new_uploads")
             print(f"  収集対象に追加: {n} 本")
-            for name, fn, kw in (("取得", p.fetch, {}), ("抽出", p.extract, {}),
-                                 ("形状", p.georeference, {}), ("スポット", p.spots, {})):
+            stages = [("取得", p.fetch, {}), ("抽出", p.extract, {})]
+            if cfg.google_geocoding_api_key and cfg.google_routes_api_key:
+                stages += [("形状", p.georeference, {}), ("スポット", p.spots, {})]
+            for name, fn, kw in stages:
                 try:
                     got = fn(**kw)
                     print(f"  {name}: {got}")
