@@ -6,6 +6,7 @@
   python3 20261210_new_uploads.py --days 3
   python3 20261210_new_uploads.py --only-new      # 未収録の動画だけ
   python3 20261210_new_uploads.py --csv out/20261210_new.csv
+  python3 20261210_new_uploads.py --days 2 --catch-up   # 未取込の新着をその場で取り込む
 
 YouTube の channel RSS を読む。API の枠を使わないので毎日回せる。
 投稿者が動画を上げた直後に、その道を紹介する投稿を出すための材料。
@@ -54,6 +55,8 @@ def main() -> int:
     ap.add_argument("--days", type=int, default=7)
     ap.add_argument("--only-new", action="store_true", help="まだ取り込んでいない動画だけ出す")
     ap.add_argument("--csv")
+    ap.add_argument("--catch-up", action="store_true",
+                    help="未取込の新着を収集対象に入れ、取得→抽出→形状→スポットまで回す（週一の収集を待たない）")
     a = ap.parse_args()
 
     if not os.path.exists(a.channels):
@@ -116,6 +119,34 @@ def main() -> int:
     for r in rows:
         print(f"{r['投稿日']:<11}{r['状態']:<7}{(r['DM'] or '-'):<5}{r['チャンネル'][:20]:<22}"
               f"{(r['該当する道'] or '—')[:22]:<24}{r['題名'][:40]}")
+    if a.catch_up:
+        fresh = [r for r in rows if r["状態"] == "未取込"]
+        if not fresh:
+            print("\n未取込の新着はありません。")
+        else:
+            print(f"\n未取込 {len(fresh)} 本を取り込みます（Gemini と地図 API を使います）")
+            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+            from seedpipeline.config import Config
+            from seedpipeline.pipeline import Pipeline
+            cfg = Config()
+            cfg.require("youtube_api_key", "gemini_api_key", "google_maps_api_key")
+            p = Pipeline(cfg)
+            items = [{"id": r["URL"].rsplit("=", 1)[-1], "title": r["題名"], "channel": r["チャンネル"]}
+                     for r in fresh]
+            n = p.store.add_discovered(items, "watch:new_uploads")
+            print(f"  収集対象に追加: {n} 本")
+            for name, fn, kw in (("取得", p.fetch, {}), ("抽出", p.extract, {}),
+                                 ("形状", p.georeference, {}), ("スポット", p.spots, {})):
+                try:
+                    got = fn(**kw)
+                    print(f"  {name}: {got}")
+                except Exception as e:
+                    print(f"  {name} で中断: {str(e)[:120]}")
+                    break
+            print("\n次の手順:")
+            print("  python3 20260904_seed_pipeline.py export")
+            print("  cd ../supabase && source ~/.zekkei_supabase && python3 20260905_db_admin.py seed")
+
     if a.csv and rows:
         os.makedirs(os.path.dirname(a.csv) or ".", exist_ok=True)
         with open(a.csv, "w", encoding="utf-8-sig", newline="") as f:
