@@ -114,9 +114,13 @@ def main():
     print(f"直近 {a.days} 日 / 絶景度 {a.min} 以上 → {len(out)} 本"
           + (f"（季節の都合で {skipped} 本を除外）" if skipped else ""))
     print()
+    print("※ 投稿文に使う動画 URL は、必ず下の「最新動画」を使うこと。")
+    print("  Supabase の zekkei_roads.youtube_url は最初に収録した別の動画を指しており、")
+    print("  メンション相手と食い違う場合がある。")
+    print()
     for d in out:
         print(f"{d['投稿日']}  絶景{d['絶景度']} 風{d['ワインディング']} {d['km']:>5}km  "
-              f"{d['道'][:26]:<26} {d['県']:<5} {d['チャンネル'][:18]}")
+              f"{d['道'][:24]:<24} {d['県']:<5} {d['チャンネル'][:16]:<16} {d['最新動画']}")
     if a.csv:
         os.makedirs(os.path.dirname(a.csv) or ".", exist_ok=True)
         with open(a.csv, "w", encoding="utf-8-sig", newline="") as f:
