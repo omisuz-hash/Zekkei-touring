@@ -2,6 +2,7 @@
 """スポット写真の審査: いま付いている写真が「景色の写真」かどうかを Gemini に見てもらう（標準ライブラリのみ）。
 
   cd ~/Zekkei-touring/tools/seedpipeline
+  source ~/.zekkei_keys
   python3 20261211_photo_review.py                    # 言及の多い道から 200 枚を審査し、一覧を作る
   python3 20261211_photo_review.py --limit 50         # 枚数を変える
   python3 20261211_photo_review.py --order random     # 無作為に選ぶ
@@ -256,7 +257,7 @@ def main() -> int:
     if not a.report_only:
         key = os.environ.get("GEMINI_API_KEY", "").strip()
         if not key:
-            sys.exit("環境変数が未設定です: GEMINI_API_KEY")
+            sys.exit("環境変数 GEMINI_API_KEY が未設定です。先に  source ~/.zekkei_keys  を実行してください。")
         todo = candidates(db, a.limit, a.order)
         print(f"今回 {len(todo)} 枚を審査します（モデル {a.model}）")
         for i, c in enumerate(todo, 1):
