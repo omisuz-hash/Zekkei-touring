@@ -7,6 +7,7 @@
   python3 20261211_photo_review.py --limit 50         # 枚数を変える
   python3 20261211_photo_review.py --order random     # 無作為に選ぶ
   python3 20261211_photo_review.py --report-only      # 審査済みの結果から一覧だけ作り直す（費用なし）
+  python3 20261211_photo_review.py --redo             # 以前の基準で審査した写真を、いまの基準でやり直す
 
 写真は「地点に近いもの」で選ばれており、被写体は見ていない（大門峠に影絵美術館の写真が付く、等）。
 ここでは選び直しはせず、まず審査だけを行う。結果は photo_reviews 表に写真の URL ごとに残るので、
@@ -34,6 +35,7 @@ API = "https://generativelanguage.googleapis.com/v1beta"
 UA = "zekkei-touring-seedpipeline/1.0 (https://github.com/omisuz-hash/zekkei-touring)"
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
 PACE_S = 1.0   # Wikimedia への配慮。1 枚ごとの間隔
+RUBRIC = "v2"  # 採点基準の版。基準を変えたら上げる（古い版の結果は --redo でやり直せる）
 
 SUBJECTS = ["landscape", "road", "water", "building", "shrine_temple", "interior",
             "food", "monument", "sign_map", "people", "vehicle", "other"]
@@ -44,6 +46,9 @@ ISSUES = ["none", "dark", "blurry", "low_res", "monochrome_or_old", "cluttered"]
 ISSUE_JA = {"none": "", "dark": "暗い", "blurry": "ぼやけ", "low_res": "粗い",
             "monochrome_or_old": "白黒・古写真", "cluttered": "雑然"}
 
+FITS = ["yes", "plausible", "no"]
+FIT_MARK = {"yes": "◯", "plausible": "△", "no": "✕"}
+
 SCHEMA = {
     "type": "OBJECT",
     "properties": {
@@ -51,22 +56,34 @@ SCHEMA = {
         "scenic_score": {"type": "INTEGER", "description": "ツーリング先の表紙としての見栄え 1-5"},
         "shows_road": {"type": "BOOLEAN", "description": "道路が写っているか"},
         "issue": {"type": "STRING", "enum": ISSUES, "description": "画質や写りの問題。無ければ none"},
+        "fits": {"type": "ARRAY", "description": "番号を振った場所の名前それぞれについて、この写真がその場所の写真として通るか",
+                 "items": {"type": "OBJECT",
+                           "properties": {"no": {"type": "INTEGER", "description": "場所の番号"},
+                                          "fit": {"type": "STRING", "enum": FITS}},
+                           "required": ["no", "fit"]}},
         "reason": {"type": "STRING", "description": "採点の理由を日本語 30 字以内で"},
     },
-    "required": ["subject", "scenic_score", "shows_road", "issue", "reason"],
+    "required": ["subject", "scenic_score", "shows_road", "issue", "fits", "reason"],
 }
 
 PROMPT = """バイクツーリング向けの地図アプリで、立ち寄り先や道の表紙に使う写真を選んでいます。
-この写真を見て、表紙としての見栄えを 1〜5 で採点してください。
+この写真について、二つのことを別々に答えてください。
 
+【1】表紙としての見栄え（scenic_score）。写真そのものだけで 1〜5 で採点します。場所の名前は考慮しません。
 5 = 思わず行きたくなる景色。山並み・海・湖・高原・眺望・気持ちよく伸びる道など、広がりのある風景
 4 = 良い風景写真。景色が主役で、明るく構図も整っている
 3 = 場所は分かるが平凡。建物の外観、寺社、普通の街並みや道路など
-2 = 表紙には弱い。看板・碑・駐車場・施設の一部・暗い写真・白黒の古写真など
+2 = 表紙には弱い。看板・説明板・石碑の接写・駐車場・施設の一部・暗い写真・白黒の古写真など
 1 = 使えない。地図・図面・書類・屋内・人物の記念写真・無関係な物
+塔・灯台・橋・鳥居・風車など、その土地の目印が開けた景色の中に立っている写真は、
+物の写真ではなく風景として採点してください（景色と一体なら 4 以上になりえます）。
 
-場所の名前: {name}（{kind}）
-名前と写真が合っているかは問いません。写真そのものの見栄えだけで判断してください。"""
+【2】場所の写真として通るか（fits）。この写真は次の場所に付けられています。番号ごとに答えてください。
+{names}
+yes = その場所そのもの、またはそこからの眺めだと見て自然
+plausible = その場所かは分からないが、周辺の景色として違和感はない
+no = その場所の写真には見えない（例: 飲食店なのに店も料理も写っていない風景、展望台なのに建物の屋内）
+飲食店・温泉・道の駅は、建物の外観・店内・料理・浴場など、その施設が写っているときだけ yes としてください。"""
 
 KIND_JA = {"viewpoint": "展望台", "food": "飲食店", "rest": "道の駅・休憩", "pass": "峠", "onsen": "温泉", "other": "その他"}
 
@@ -79,31 +96,46 @@ def open_db(path: str) -> sqlite3.Connection:
     db.execute("""create table if not exists photo_reviews (
         photo_url text primary key, score integer, subject text, shows_road integer, issue text, reason text,
         model text, tokens_in integer, tokens_out integer, error text, reviewed_at text)""")
+    cols = {r[1] for r in db.execute("pragma table_info(photo_reviews)")}
+    for col in ("fits", "rubric"):
+        if col not in cols:
+            db.execute(f"alter table photo_reviews add column {col} text")
     db.commit()
     return db
 
 
-def candidates(db: sqlite3.Connection, limit: int, order: str) -> list[sqlite3.Row]:
-    """審査がまだの写真を、写真の URL ごとに 1 件ずつ。言及の多い道（＝よく見られる道）を先に"""
+def candidates(db: sqlite3.Connection, limit: int, order: str, redo: bool = False) -> list[sqlite3.Row]:
+    """審査がまだの写真を、写真の URL ごとに 1 件ずつ。言及の多い道（＝よく見られる道）を先に。
+    redo のときは、古い基準で審査した写真をいまの基準でやり直す"""
     by = "random()" if order == "random" else "max(r.mentions) desc, max(r.scenery_hint) desc"
+    if redo:
+        cond = "exists (select 1 from photo_reviews p where p.photo_url = s.photo_url and coalesce(p.rubric, '') <> ?)"
+    else:
+        cond = "not exists (select 1 from photo_reviews p where p.photo_url = s.photo_url and p.error is null and coalesce(p.rubric, '') = ?)"
     return db.execute(f"""
-        select s.photo_url, s.photo_source, min(s.name) as name, min(s.kind) as kind,
-               min(r.name) as road, max(r.mentions) as mentions, count(*) as uses
+        select s.photo_url, s.photo_source, max(r.mentions) as mentions, count(*) as uses
         from spots s join roads r on r.id = s.road_id
         where s.photo_url is not null and s.photo_url <> ''
           and s.photo_source in ('commons', 'wikipedia')
           and r.geo_status = 'ok'
-          and not exists (select 1 from photo_reviews p where p.photo_url = s.photo_url and p.error is null)
+          and {cond}
         group by s.photo_url
         order by {by}
-        limit ?""", (limit,)).fetchall()
+        limit ?""", (RUBRIC, limit)).fetchall()
+
+
+def places(db: sqlite3.Connection, url: str, cap: int = 6) -> list[tuple[str, str]]:
+    """この写真が付いている場所（名前, 種類）。同じ写真が複数の場所で使い回されていることがある"""
+    rows = db.execute("select name, kind, count(*) c from spots where photo_url = ? group by name, kind order by c desc, name limit ?",
+                      (url, cap)).fetchall()
+    return [(r["name"] or "", r["kind"] or "other") for r in rows]
 
 
 def pending_total(db: sqlite3.Connection) -> tuple[int, int]:
     total = db.execute("""select count(distinct s.photo_url) from spots s join roads r on r.id = s.road_id
         where s.photo_url is not null and s.photo_url <> '' and s.photo_source in ('commons','wikipedia')
           and r.geo_status = 'ok'""").fetchone()[0]
-    done = db.execute("select count(*) from photo_reviews where error is null").fetchone()[0]
+    done = db.execute("select count(*) from photo_reviews where error is null and coalesce(rubric, '') = ?", (RUBRIC,)).fetchone()[0]
     return total, done
 
 
@@ -139,17 +171,32 @@ def fetch_image(url: str, timeout: int = 40) -> tuple[bytes, str]:
     raise RateLimited(url)
 
 
-def review(key: str, model: str, img: bytes, mime: str, name: str, kind: str) -> tuple[dict, int, int]:
-    body = {
-        "contents": [{"role": "user", "parts": [
-            {"inline_data": {"mime_type": mime, "data": base64.b64encode(img).decode("ascii")}},
-            {"text": PROMPT.format(name=name, kind=KIND_JA.get(kind, kind))},
-        ]}],
-        "generationConfig": {"temperature": 0.0, "maxOutputTokens": 2048,
-                             "response_mime_type": "application/json", "response_schema": SCHEMA},
-    }
-    data = request(f"{API}/models/{model}:generateContent", method="POST", body=body,
-                   headers={"x-goog-api-key": key}, timeout=120)
+# 採点は見れば決まる作業なので、モデルの「考える量」を絞る。受け付ける指定はモデルの世代で違うため、順に試して通ったものを使い続ける
+THINKING_MODES = [("最小", {"thinkingLevel": "minimal"}), ("なし", {"thinkingBudget": 0}), ("既定", None)]
+_thinking = {"i": 0}
+
+
+def review(key: str, model: str, img: bytes, mime: str, names: list[tuple[str, str]]) -> tuple[dict, int, int]:
+    listing = "\n".join(f"{i}. {n}（{KIND_JA.get(k, k)}）" for i, (n, k) in enumerate(names, 1))
+    while True:
+        label, cfg = THINKING_MODES[_thinking["i"]]
+        gen = {"temperature": 0.0, "maxOutputTokens": 2048,
+               "response_mime_type": "application/json", "response_schema": SCHEMA}
+        if cfg:
+            gen["thinkingConfig"] = cfg
+        body = {"contents": [{"role": "user", "parts": [
+                    {"inline_data": {"mime_type": mime, "data": base64.b64encode(img).decode("ascii")}},
+                    {"text": PROMPT.format(names=listing)}]}],
+                "generationConfig": gen}
+        try:
+            data = request(f"{API}/models/{model}:generateContent", method="POST", body=body,
+                           headers={"x-goog-api-key": key}, timeout=120)
+            break
+        except HTTPError as e:
+            if e.status == 400 and cfg and "thinking" in e.body.lower() and _thinking["i"] < len(THINKING_MODES) - 1:
+                _thinking["i"] += 1   # この指定は受け付けないモデル。次の指定で同じ写真をやり直す
+                continue
+            raise
     um = data.get("usageMetadata") or {}
     t_in = int(um.get("promptTokenCount") or 0)
     t_out = int(um.get("candidatesTokenCount") or 0) + int(um.get("thoughtsTokenCount") or 0)
@@ -163,18 +210,29 @@ def review(key: str, model: str, img: bytes, mime: str, name: str, kind: str) ->
         out["subject"] = "other"
     if out.get("issue") not in ISSUES:
         out["issue"] = "none"
+    fits = {}
+    for f in out.get("fits") or []:
+        try:
+            i = int(f.get("no")) - 1
+        except (TypeError, ValueError, AttributeError):
+            continue
+        if 0 <= i < len(names) and f.get("fit") in FITS:
+            fits[names[i][0]] = f["fit"]
+    out["fits"] = fits
     return out, t_in, t_out
 
 
 def save(db, url, model, res=None, t_in=0, t_out=0, error=None):
     r = res or {}
-    db.execute("""insert into photo_reviews(photo_url, score, subject, shows_road, issue, reason, model, tokens_in, tokens_out, error, reviewed_at)
-                  values (?,?,?,?,?,?,?,?,?,?,?)
+    db.execute("""insert into photo_reviews(photo_url, score, subject, shows_road, issue, reason, model, tokens_in, tokens_out, error, reviewed_at, fits, rubric)
+                  values (?,?,?,?,?,?,?,?,?,?,?,?,?)
                   on conflict(photo_url) do update set score=excluded.score, subject=excluded.subject, shows_road=excluded.shows_road,
                     issue=excluded.issue, reason=excluded.reason, model=excluded.model, tokens_in=excluded.tokens_in,
-                    tokens_out=excluded.tokens_out, error=excluded.error, reviewed_at=excluded.reviewed_at""",
+                    tokens_out=excluded.tokens_out, error=excluded.error, reviewed_at=excluded.reviewed_at,
+                    fits=excluded.fits, rubric=excluded.rubric""",
                (url, r.get("scenic_score"), r.get("subject"), 1 if r.get("shows_road") else 0, r.get("issue"),
-                (r.get("reason") or "")[:120], model, t_in, t_out, error, datetime.now().isoformat(timespec="seconds")))
+                (r.get("reason") or "")[:120], model, t_in, t_out, error, datetime.now().isoformat(timespec="seconds"),
+                json.dumps(r.get("fits") or {}, ensure_ascii=False), RUBRIC))
     db.commit()
 
 
@@ -183,9 +241,10 @@ def report(db: sqlite3.Connection, path: str) -> dict:
         select p.*, min(s.name) as name, min(s.kind) as kind, min(s.photo_source) as photo_source,
                min(s.photo_credit) as credit, min(r.name) as road, count(*) as uses
         from photo_reviews p join spots s on s.photo_url = p.photo_url join roads r on r.id = s.road_id
-        where p.error is null
+        where p.error is null and coalesce(p.rubric, '') = ?
         group by p.photo_url
-        order by p.score desc, r.mentions desc""").fetchall()
+        order by p.score desc, r.mentions desc""", (RUBRIC,)).fetchall()
+    misfit = sum(1 for r in rows if "no" in (json.loads(r["fits"] or "{}")).values())
     dist = {k: 0 for k in (5, 4, 3, 2, 1)}
     subj: dict[str, int] = {}
     for r in rows:
@@ -202,11 +261,12 @@ def report(db: sqlite3.Connection, path: str) -> dict:
            ".grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px}",
            ".c{background:#fff;border-radius:8px;overflow:hidden;border:1px solid #e1e4e8}",
            ".c img{width:100%;height:160px;object-fit:cover;display:block;background:#ddd}",
-           ".t{padding:8px 10px;font-size:12px;line-height:1.5}.n{font-weight:600;font-size:13px}",
+           ".t{padding:8px 10px;font-size:12px;line-height:1.5}.n{font-weight:600;font-size:13px}.n.x{color:#b3261e}",
            ".m{color:#667}.r{color:#333;margin-top:2px}.tag{display:inline-block;background:#eef1f4;border-radius:4px;padding:0 6px;margin-right:4px}",
            "</style>",
            f"<h1>写真の審査結果（{len(rows)} 枚）</h1>",
-           "<div class='sum'>見栄えを 1〜5 で採点。4 以上を「表紙に使える」、2 以下を「外す候補」と見ています。</div>",
+           "<div class='sum'>見栄えを 1〜5 で採点。4 以上を「表紙に使える」、2 以下を「差し替えの候補」と見ています。</div>",
+           f"<div class='sum'>場所の名前との相性: ◯ その場所に見える / △ 周辺の景色として自然 / ✕ その場所には見えない。✕ を含む写真は {misfit} 枚。</div>",
            "<div class='bar'>" + "".join(f"<span class='pill'>{k} 点: {v} 枚（{v * 100 // n}%）</span>" for k, v in dist.items()) + "</div>",
            "<div class='bar'>" + "".join(f"<span class='pill'>{e(SUBJECT_JA.get(k, k))} {v}</span>"
                                          for k, v in sorted(subj.items(), key=lambda x: -x[1])) + "</div>"]
@@ -222,19 +282,21 @@ def report(db: sqlite3.Connection, path: str) -> dict:
                 tags += "<span class='tag'>道が写る</span>"
             if issue:
                 tags += f"<span class='tag'>{e(issue)}</span>"
-            uses = f" ・{r['uses']} か所で使用" if r["uses"] > 1 else ""
+            fits = json.loads(r["fits"] or "{}")
+            names = "".join(f"<div class='n{' x' if v == 'no' else ''}'>{FIT_MARK.get(v, '')} {e(k)}</div>" for k, v in fits.items()) \
+                or f"<div class='n'>{e(r['name'] or '')}</div>"
             out.append("<div class='c'>"
                        f"<a href='{e(r['photo_url'], quote=True)}' target='_blank' rel='noopener'>"
                        f"<img loading='lazy' src='{e(r['photo_url'], quote=True)}' alt=''></a>"
-                       f"<div class='t'><div class='n'>{e(r['name'] or '')}</div>"
-                       f"<div class='m'>{e(r['road'] or '')}・{e(KIND_JA.get(r['kind'], r['kind'] or ''))}{uses}</div>"
+                       f"<div class='t'>{names}"
+                       f"<div class='m'>{e(r['road'] or '')}</div>"
                        f"<div>{tags}</div><div class='r'>{e(r['reason'] or '')}</div></div></div>")
         out.append("</div>")
     out.append("</html>")
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
         f.write("\n".join(out))
-    return {"rows": len(rows), "dist": dist}
+    return {"rows": len(rows), "dist": dist, "misfit": misfit}
 
 
 def main() -> int:
@@ -244,6 +306,7 @@ def main() -> int:
     ap.add_argument("--order", choices=("mentions", "random"), default="mentions")
     ap.add_argument("--html", default="out/20261211_photo_review.html")
     ap.add_argument("--report-only", action="store_true", help="審査は行わず、一覧だけ作り直す")
+    ap.add_argument("--redo", action="store_true", help="以前の基準で審査した写真を、いまの基準でやり直す")
     ap.add_argument("--model", default=os.environ.get("GEMINI_MODEL", "gemini-3.6-flash"))
     ap.add_argument("--price-in", type=float, help="入力 100 万トークンあたりの料金（USD）。指定すると見込み額を出す")
     ap.add_argument("--price-out", type=float, help="出力 100 万トークンあたりの料金（USD）")
@@ -258,15 +321,15 @@ def main() -> int:
         key = os.environ.get("GEMINI_API_KEY", "").strip()
         if not key:
             sys.exit("環境変数 GEMINI_API_KEY が未設定です。先に  source ~/.zekkei_keys  を実行してください。")
-        todo = candidates(db, a.limit, a.order)
-        print(f"今回 {len(todo)} 枚を審査します（モデル {a.model}）")
+        todo = candidates(db, a.limit, a.order, a.redo)
+        print(f"今回 {len(todo)} 枚を{'やり直します' if a.redo else '審査します'}（モデル {a.model} / 採点基準 {RUBRIC}）")
         for i, c in enumerate(todo, 1):
             url = c["photo_url"]
             try:
                 img, mime = fetch_image(review_url(url))
                 if not mime.startswith("image/"):
                     raise ValueError(f"画像ではありません（{mime}）")
-                res, t_in, t_out = review(key, a.model, img, mime, c["name"] or "", c["kind"] or "other")
+                res, t_in, t_out = review(key, a.model, img, mime, places(db, url))
                 save(db, url, a.model, res, t_in, t_out)
                 used_in += t_in; used_out += t_out; ok += 1
             except RateLimited:
@@ -293,10 +356,12 @@ def main() -> int:
     for k in (5, 4, 3, 2, 1):
         v = info["dist"].get(k, 0)
         print(f"  {k} 点: {v:>5} 枚  {v * 100 // max(info['rows'], 1):>3}%")
+    print(f"  場所の名前と合わない写真（✕ を含む）: {info['misfit']} 枚")
     if ok:
+        print(f"\n考える量の指定: {THINKING_MODES[_thinking['i']][0]}")
         avg_in, avg_out = used_in / ok, used_out / ok
         rest = max(total - done, 0)
-        print(f"\n今回の利用: 入力 {used_in:,} / 出力 {used_out:,} トークン（1 枚あたり 入力 {avg_in:,.0f} / 出力 {avg_out:,.0f}）")
+        print(f"今回の利用: 入力 {used_in:,} / 出力 {used_out:,} トークン（1 枚あたり 入力 {avg_in:,.0f} / 出力 {avg_out:,.0f}）")
         print(f"残り {rest:,} 枚の見込み: 入力 {rest * avg_in:,.0f} / 出力 {rest * avg_out:,.0f} トークン")
         if a.price_in is not None and a.price_out is not None:
             now = used_in / 1e6 * a.price_in + used_out / 1e6 * a.price_out
