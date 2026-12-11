@@ -91,7 +91,7 @@ KIND_JA = {"viewpoint": "展望台", "food": "飲食店", "rest": "道の駅・�
 def open_db(path: str) -> sqlite3.Connection:
     if not os.path.exists(path):
         sys.exit(f"データベースがありません: {path}")
-    db = sqlite3.connect(path)
+    db = sqlite3.connect(path, timeout=60)   # 週次の収集と重なっても、書き込みの順番待ちで落ちないように
     db.row_factory = sqlite3.Row
     db.execute("""create table if not exists photo_reviews (
         photo_url text primary key, score integer, subject text, shows_road integer, issue text, reason text,
@@ -323,6 +323,7 @@ def main() -> int:
             sys.exit("環境変数 GEMINI_API_KEY が未設定です。先に  source ~/.zekkei_keys  を実行してください。")
         todo = candidates(db, a.limit, a.order, a.redo)
         print(f"今回 {len(todo)} 枚を{'やり直します' if a.redo else '審査します'}（モデル {a.model} / 採点基準 {RUBRIC}）")
+        t0 = time.time()
         for i, c in enumerate(todo, 1):
             url = c["photo_url"]
             try:
@@ -347,7 +348,8 @@ def main() -> int:
             except Exception as e:  # 1 枚の失敗で止めない
                 save(db, url, a.model, error=repr(e)[:200]); ng += 1
             if i % 20 == 0:
-                print(f"  … {i} / {len(todo)} 枚（失敗 {ng}）")
+                left_min = (time.time() - t0) / i * (len(todo) - i) / 60
+                print(f"  … {i:,} / {len(todo):,} 枚（失敗 {ng}・残り 約 {left_min:,.0f} 分）", flush=True)
             time.sleep(PACE_S)
 
     info = report(db, a.html)
