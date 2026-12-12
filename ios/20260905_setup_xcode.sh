@@ -223,7 +223,9 @@ PYEOF
     exit 1
   fi
   echo "端末: $UDID"
+  # 版とビルド番号を入れる。マイページ下部の表示で、いま入っているのがどのビルドか分かるようにするため
   xcodebuild -project ZekkeiTouring.xcodeproj -scheme ZekkeiTouring -destination "id=$UDID" -configuration Debug \
+    CURRENT_PROJECT_VERSION="$(date +%Y%m%d%H%M)" MARKETING_VERSION="$(project_version)" \
     -derivedDataPath build/DerivedData DEVELOPMENT_TEAM="$TEAM_ID" -allowProvisioningUpdates build 2>&1 \
     | tee build/last_device_build.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" | sort -u
   grep -q "BUILD SUCCEEDED" build/last_device_build.log || { echo "== コンパイルに失敗しました（build/last_device_build.log を確認）=="; exit 1; }
