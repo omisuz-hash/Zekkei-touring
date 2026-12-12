@@ -12,6 +12,9 @@ struct RateView: View {
     @State private var startLabel = ""
     @State private var endLabel = ""
     @State private var prefecture = ""
+    /// 区間の座標から引いた、始点・終点の目印の候補（タップで差し替えられる）
+    @State private var startOptions: [String] = []
+    @State private var endOptions: [String] = []
     @State private var description = ""
     @State private var scores: [RatingAxis: Int] = Dictionary(uniqueKeysWithValues: RatingAxis.allCases.map { ($0, 3) })
     @State private var traffic = 0
@@ -34,8 +37,15 @@ struct RateView: View {
             Section {
                 row("道の名前", required: true) { TextField("", text: $name, prompt: Text("例: ビーナスライン").foregroundStyle(ZK.disabled)).font(.system(size: 15, weight: .bold)) }
                 row("始点の目印") { TextField("", text: $startLabel, prompt: Text("例: 白樺湖").foregroundStyle(ZK.disabled)) }
+                suggestionRow(startOptions, selection: $startLabel)
                 row("終点の目印") { TextField("", text: $endLabel, prompt: Text("例: 美ヶ原高原").foregroundStyle(ZK.disabled)) }
+                suggestionRow(endOptions, selection: $endLabel)
                 row("都道府県") { TextField("", text: $prefecture, prompt: Text("例: 長野県").foregroundStyle(ZK.disabled)) }
+            } footer: {
+                if !startOptions.isEmpty || !endOptions.isEmpty {
+                    Text("始点・終点・都道府県は、区間の位置から自動で入れています。候補をタップで差し替え、入力で書き換えられます")
+                        .font(.system(size: 11)).foregroundStyle(ZK.caption)
+                }
             }
             Section {
                 ForEach(RatingAxis.allCases) { axis in
@@ -103,6 +113,7 @@ struct RateView: View {
         } message: {
             Text(String(format: "区間の %.0f%% が「%@」と重なっています。", (overlap?.ratio ?? 0) * 100, overlap?.road.name ?? ""))
         }
+        .task { await autofillPlaces() }
         .sheet(isPresented: $showSignIn) { SignInView() }
         .sheet(isPresented: $done, onDismiss: { dismiss() }) {
             DoneView(balance: app.creditBalance, note: uploadNote, roadName: postedRoadName)
@@ -122,6 +133,47 @@ struct RateView: View {
             content().foregroundStyle(.white)
         }
         .frame(minHeight: 32)
+    }
+
+    /// 目印の候補を横に並べる。押すとその名前が入力欄に入る
+    @ViewBuilder
+    private func suggestionRow(_ options: [String], selection: Binding<String>) -> some View {
+        if !options.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(options, id: \.self) { option in
+                        let on = option == selection.wrappedValue
+                        Text(option).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                            .foregroundStyle(on ? Color.white : ZK.body)
+                            .padding(.horizontal, 10).frame(height: 28)
+                            .background(on ? ZK.tagBg : Color.clear)
+                            .clipShape(RoundedRectangle(cornerRadius: 7))
+                            .overlay(RoundedRectangle(cornerRadius: 7).stroke(on ? ZK.accent : ZK.chipBorder, lineWidth: 1))
+                            .onTapGesture { selection.wrappedValue = option }
+                    }
+                }
+                .padding(.leading, 104)
+            }
+        }
+    }
+
+    /// 区間の始点・終点の座標から、目印と都道府県を入れておく。すでに入力がある欄には触らない
+    private func autofillPlaces() async {
+        guard segment.count >= 2, let first = segment.first, let last = segment.last else { return }
+        let a = await PlaceSuggester.suggest(at: first)
+        let b = await PlaceSuggester.suggest(at: last)
+        startOptions = a.labels
+        endOptions = b.labels
+        if startLabel.isEmpty, let v = a.labels.first { startLabel = v }
+        // 終点は、始点と同じ名前にならない候補を優先する
+        if endLabel.isEmpty, let v = b.labels.first(where: { $0 != startLabel }) ?? b.labels.first { endLabel = v }
+        if prefecture.isEmpty {
+            var prefs: [String] = []
+            for p in [a.prefecture, b.prefecture] {
+                if let p, !p.isEmpty, !prefs.contains(p) { prefs.append(p) }
+            }
+            prefecture = prefs.joined(separator: "・")
+        }
     }
 
     private var validatedVideoURL: String? {
