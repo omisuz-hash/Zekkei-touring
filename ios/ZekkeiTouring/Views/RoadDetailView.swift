@@ -136,6 +136,8 @@ struct RoadDetailView: View {
             MediaViewer(media: m, url: app.backend.publicURL(bucket: m.bucket, path: m.storagePath))
         }
         .task { videos = (try? await app.backend.videos(for: road.id)) ?? [] }
+        .onAppear { ReviewPrompter.record(.roadOpened(road.id)) }
+        .onDisappear { ReviewPrompter.requestAttempt() }
         // 評価が投稿されると集計が変わるため、開くたびに取り直す
         .task {
             if let fresh = try? await app.backend.road(id: road.id) { road = fresh }
@@ -619,6 +621,8 @@ struct RoadDetailView: View {
         let url = hasGoogleMaps ? road.googleMapsRouteURL(from: origin) : road.appleMapsRouteURL(from: origin)
         guard let url else { return }
         UIApplication.shared.open(url)
+        // 地図アプリから戻ってきたときに、レビューを頼む候補にする
+        ReviewPrompter.record(.exportedToMaps)
     }
 }
 

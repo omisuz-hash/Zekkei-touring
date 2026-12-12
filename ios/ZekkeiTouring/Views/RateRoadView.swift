@@ -182,6 +182,7 @@ struct RateRoadView: View {
             if failed > 0 { uploadNote = "写真・動画 \(failed) 件の送信に失敗しました" }
             await app.refreshAccount()
             onPosted()
+            ReviewPrompter.record(.ratingPosted)
             done = true
         } catch {
             let m = error.localizedDescription

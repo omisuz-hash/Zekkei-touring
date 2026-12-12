@@ -154,6 +154,8 @@ struct ProfileView: View {
                     VStack(spacing: 0) {
                         linkRow("問い合わせ", url: AppLinks.support)
                         Divider().overlay(ZK.divider)
+                        linkRow("App Store でレビューを書く", url: AppLinks.writeReview)
+                        Divider().overlay(ZK.divider)
                         linkRow("利用規約・プライバシーポリシー", url: AppLinks.terms)
                         Divider().overlay(ZK.divider)
                         NavigationLink {

@@ -115,7 +115,7 @@ struct RateView: View {
         }
         .task { await autofillPlaces() }
         .sheet(isPresented: $showSignIn) { SignInView() }
-        .sheet(isPresented: $done, onDismiss: { dismiss() }) {
+        .sheet(isPresented: $done, onDismiss: { dismiss(); ReviewPrompter.requestAttempt() }) {
             DoneView(balance: app.creditBalance, note: uploadNote, roadName: postedRoadName)
                 .presentationDetents([.medium])
                 .presentationBackground(ZK.bg)
@@ -253,6 +253,7 @@ struct RateView: View {
             updated.publishedRoadIds.append(road.id)
             app.store.save(updated)
             await app.refreshAccount()
+            ReviewPrompter.record(.ratingPosted)
             done = true
         } catch {
             let m = error.localizedDescription

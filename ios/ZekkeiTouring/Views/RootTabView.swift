@@ -1,9 +1,12 @@
 import SwiftUI
+import StoreKit
 
 struct RootTabView: View {
     @EnvironmentObject private var app: AppState
     @State private var showNickname = false
     @AppStorage("nicknamePrompted") private var nicknamePrompted = false
+    @Environment(\.requestReview) private var requestReview
+    @Environment(\.scenePhase) private var scenePhase
 
     init() {
         // タブバー: 半透明ダーク（デザイン v2）
@@ -42,6 +45,14 @@ struct RootTabView: View {
         .tint(.white)
         .preferredColorScheme(.dark)
         .sheet(isPresented: $showNickname) { NicknameView() }
+        // レビュー依頼: 前面に戻ったとき（Google マップから戻った直後など）と、区切りのよい場面で確かめる
+        .task { ReviewPrompter.noteActive() }
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .active else { return }
+            ReviewPrompter.noteActive()
+            attemptReview()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: ReviewPrompter.attemptNotification)) { _ in attemptReview() }
         .onChange(of: app.profile?.needsNickname) { _, needs in
             // ログイン直後に一度だけニックネームの設定を促す（「あとで」も選べる）
             if needs == true, !nicknamePrompted {
@@ -58,6 +69,17 @@ struct RootTabView: View {
             Button("OK") { app.lastNotice = nil }
         } message: {
             Text(app.lastNotice ?? "")
+        }
+    }
+
+    /// 条件を満たしていれば、Apple 標準のレビュー依頼を出す。画面の切り替わりと重ならないよう少し待つ
+    private func attemptReview() {
+        guard ReviewPrompter.shouldPrompt else { return }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            guard ReviewPrompter.shouldPrompt, scenePhase == .active else { return }
+            ReviewPrompter.markPrompted()
+            requestReview()
         }
     }
 }

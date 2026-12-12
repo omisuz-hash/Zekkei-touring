@@ -6,4 +6,6 @@ enum AppLinks {
     static var terms: URL { URL(string: "\(site)/terms")! }
     static var privacy: URL { URL(string: "\(site)/privacy")! }
     static var support: URL { URL(string: "mailto:support@tidalworks.jp")! }
+    /// App Store のレビュー入力画面を直接開く（アプリ内の依頼と違い、回数の制限がない）
+    static var writeReview: URL { URL(string: "https://apps.apple.com/jp/app/id6822182725?action=write-review")! }
 }
