@@ -140,7 +140,18 @@ class Store:
         self.db.commit()
         return n
 
-    def videos_by_status(self, status: str, limit: int) -> list[dict]:
+    def mark_source(self, video_ids: list[str], source: str):
+        """まだ取り込んでいない動画の出どころを付け替える。監視中のチャンネルの新着を、
+        以前に検索で見つかって取得待ちだった分も含めて「今日の分」として扱うため"""
+        for vid in video_ids:
+            self.db.execute("update videos set source=? where id=? and status in ('discovered','fetched')", (source, vid))
+        self.db.commit()
+
+    def videos_by_status(self, status: str, limit: int, source_like: str | None = None) -> list[dict]:
+        """source_like を渡すと、その出どころの動画だけを返す（取得待ちの山に手を付けないため）"""
+        if source_like:
+            return [dict(r) for r in self.db.execute(
+                "select * from videos where status=? and source like ? order by view_count desc, id limit ?", (status, source_like, limit))]
         return [dict(r) for r in self.db.execute("select * from videos where status=? order by view_count desc, id limit ?", (status, limit))]
 
     def save_video(self, v: dict, status: str, reason: str | None = None):

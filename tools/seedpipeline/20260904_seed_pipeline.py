@@ -379,6 +379,10 @@ def main():
     fr.add_argument("--start-at", help="始点の座標を直接留める（例: 35.4206,138.8713。Google マップの地点長押しでコピーできる。解除は none）")
     fr.add_argument("--end-at", help="終点の座標を直接留める（同上）")
     fr.add_argument("--id", type=int, help="同名が複数あるときに id で選ぶ")
+    wt = sub.add_parser("watch", help="監視中のチャンネルの新着動画だけを取り込む（毎日用。取得待ちの山には手を付けない）")
+    wt.add_argument("--channels", default="20261210_watch_channels.tsv")
+    wt.add_argument("--days", type=int, default=3, help="何日前までの投稿を新着とみなすか")
+    wt.add_argument("--dry-run", action="store_true", help="新着の確認だけ行い、取り込まない（費用なし）")
     args = ap.parse_args()
 
     if args.cmd == "selftest":
@@ -387,6 +391,9 @@ def main():
     if args.cmd == "check":
         return sys.exit(0 if cmd_check(cfg) else 1)
     p = Pipeline(cfg)
+    if args.cmd == "watch":
+        from seedpipeline.watch import run_watch
+        return sys.exit(run_watch(p, args.channels, args.days, args.dry_run))
     if args.cmd == "run":
         p.run(until_empty=args.until_empty); cmd_export(p, "out", 0.5)
     elif args.cmd == "discover":

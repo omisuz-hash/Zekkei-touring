@@ -97,10 +97,10 @@ class Pipeline:
         return found
 
     # 2. 取得 ------------------------------------------------------------
-    def fetch(self, limit: int | None = None) -> int:
+    def fetch(self, limit: int | None = None, source_like: str | None = None) -> int:
         self.cfg.require("youtube_api_key")
         limit = limit or self.cfg.max_videos_per_run
-        pending = self.store.videos_by_status("discovered", limit)
+        pending = self.store.videos_by_status("discovered", limit, source_like)
         done = 0
         try:
             for i in range(0, len(pending), 50):
@@ -130,7 +130,7 @@ class Pipeline:
     # 3. 抽出 ------------------------------------------------------------
     MAX_EXTRACT_FAILURE_STREAK = 5
 
-    def extract(self, limit: int | None = None, video_analyses: int | None = None) -> int:
+    def extract(self, limit: int | None = None, video_analyses: int | None = None, source_like: str | None = None) -> int:
         self.cfg.require("gemini_api_key")
         limit = limit or self.cfg.max_videos_per_run
         max_va = self.cfg.max_video_analyses_per_run if video_analyses is None else video_analyses
@@ -145,7 +145,7 @@ class Pipeline:
         if restored:
             log(f"過去の障害で失敗になっていた {restored} 本を抽出対象に戻しました")
         streak: list[str] = []  # 連続して失敗した動画
-        for v in self.store.videos_by_status("fetched", limit):
+        for v in self.store.videos_by_status("fetched", limit, source_like):
             if self.out_of_time(): break
             v["chapters"] = json.loads(v["chapters"] or "[]")
             v["tags"] = json.loads(v["tags"] or "[]")
