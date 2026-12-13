@@ -478,6 +478,7 @@ def find_swaps(db: sqlite3.Connection, key: str, model: str, limit: int) -> dict
                           values (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                        (t["road_id"], t["name"], c["url"], c["credit"], c["title"], c["dist"], c["matched"], c.get("score"), c.get("fit"),
                         c.get("subject"), (c.get("reason") or "")[:120], err, datetime.now().isoformat(timespec="seconds")))
+            db.commit()   # 1 枚ごとに確定する。書き込み中の状態を長く持つと、同じ時間に動く取り込みを待たせてしまう
             tried.append(c)
             time.sleep(PACE_S)
             if not err and c.get("fit") == "yes" and (c.get("score") or 0) >= 4:

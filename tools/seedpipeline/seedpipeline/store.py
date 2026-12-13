@@ -92,7 +92,8 @@ def clean_road(road: dict) -> dict:
 class Store:
     def __init__(self, path: str):
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-        self.db = sqlite3.connect(path)
+        # 毎日の取り込み・週一の収集・写真の審査が同じ時間に重なっても、書き込みの順番待ちで落ちないように長めに待つ
+        self.db = sqlite3.connect(path, timeout=120)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
         # 既存 DB への列追加（あれば無視）
