@@ -273,7 +273,8 @@ def report(db: sqlite3.Connection, path: str) -> dict:
     subj: dict[str, int] = {}
     for r in rows:
         dist[r["score"]] = dist.get(r["score"], 0) + 1
-        subj[r["subject"]] = subj.get(r["subject"], 0) + 1
+        key = r["subject"] or "other"   # 差し替えで入った写真は、被写体の記録が無いことがある
+        subj[key] = subj.get(key, 0) + 1
     n = len(rows) or 1
     e = html.escape
     out = ["<!doctype html><html lang='ja'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>",
@@ -569,9 +570,12 @@ def apply_swaps(db: sqlite3.Connection) -> tuple[int, int]:
                 continue
             db.execute("update photo_swaps set status = 'applied', applied_at = ? where road_id = ? and name = ?", (now, r["road_id"], r["name"]))
             if r["action"] == "replace":   # 新しい写真は審査済みとして記録し、次回の審査で二重に見ないようにする
-                db.execute("""insert or ignore into photo_reviews(photo_url, score, reason, fits, rubric, reviewed_at)
-                              values (?,?,?,?,?,?)""",
-                           (r["new_url"], r["new_score"], r["new_reason"], json.dumps({r["name"]: r["new_fit"]}, ensure_ascii=False), RUBRIC, now))
+                cand = db.execute("select subject from photo_candidates where road_id = ? and name = ? and photo_url = ?",
+                                  (r["road_id"], r["name"], r["new_url"])).fetchone()
+                db.execute("""insert or ignore into photo_reviews(photo_url, score, subject, reason, fits, rubric, reviewed_at)
+                              values (?,?,?,?,?,?,?)""",
+                           (r["new_url"], r["new_score"], (cand["subject"] if cand else None) or "other", r["new_reason"],
+                            json.dumps({r["name"]: r["new_fit"]}, ensure_ascii=False), RUBRIC, now))
             done += 1
         db.commit()
     except Exception:
