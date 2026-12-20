@@ -366,17 +366,28 @@ def layout_for(photos) -> str:
     return "B"
 
 
-def _meta(r):
-    return {"name": r["name"], "pref": r.get("prefecture") or "", "start": r.get("start_label") or "",
+def display_name(name: str) -> str:
+    """「国道257号（恵那メロディーライン）」→「国道257号・恵那メロディーライン」。別名が長いときは外す"""
+    m = re.fullmatch(r"(.+?)（(.+?)）", name or "")
+    if not m:
+        return name or ""
+    base, alias = m.group(1).strip(), m.group(2).strip()
+    if "/" in alias or "／" in alias or len(alias) > 15:
+        return base
+    return f"{base}・{alias}"
+
+
+def _meta(r, title=None):
+    return {"name": title or display_name(r["name"]), "pref": r.get("prefecture") or "", "start": r.get("start_label") or "",
             "end": r.get("end_label") or "", "km": (r.get("length_m") or 0) / 1000,
             "scenery": float(r.get("scenery_hint") or 0), "winding": float(r.get("winding_hint") or 0)}
 
 
 # ---------------------------------------------------------------- 画像
 
-def card(data: dict, line: str, out: str, layout: str | None = None) -> str:
+def card(data: dict, line: str, out: str, layout: str | None = None, title: str | None = None) -> str:
     layout = layout or layout_for(data["photos"])
-    m = _meta(data["road"])
+    m = _meta(data["road"], title)
     W, H, PH = 1080, 1350, 230   # PH: 下のロゴ帯の高さ
     imgs = []
     for p in data["photos"]:
@@ -486,11 +497,12 @@ def _kb(img, t, W, H, z0=1.0, z1=1.08, fx0=0.5, fx1=0.5):
 REEL_VARIANTS = ("v1", "v2")
 
 
-def reel(data: dict, line: str, channel: str, out: str, variant: str = "v1", bgm: str | None = None) -> str:
+def reel(data: dict, line: str, channel: str, out: str, variant: str = "v1", bgm: str | None = None,
+         title: str | None = None) -> str:
     """v1: 写真 → ルート → スポット → まとめ（15 秒）
     v2: ルートから入る → スポット → まとめ（12 秒。冒頭で地図を見せる）"""
     W, H, FPS = 1080, 1920, 30
-    m = _meta(data["road"])
+    m = _meta(data["road"], title)
     imgs = [(p, im) for p in data["photos"][:4] for im in [photo(p["url"])] if im]
     hero = next((im for p, im in imgs if p["subject"] == "landscape"), imgs[0][1] if imgs else None)
     if variant == "v2" or hero is None:   # 冒頭に写真の場面が無い版は、写真をすべてスポットに回す

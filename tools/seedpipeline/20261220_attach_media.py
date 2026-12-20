@@ -70,6 +70,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--only", type=int, help="道の ID を 1 つだけ")
+    ap.add_argument("--redo", action="store_true", help="済みの道も作り直して差し替える（--only と一緒に使う）")
+    ap.add_argument("--title", help="画像と動画に出す道の名前を指定する")
     args = ap.parse_args()
     key = os.environ.get("PE_API_KEY", "").strip()
     if not key:
@@ -87,7 +89,7 @@ def main():
         if args.only and rid != args.only:
             continue
         st = state.get(str(rid), {})
-        if st.get("done"):
+        if st.get("done") and not args.redo:
             print(f"済み: {name}")
             continue
         print(f"== {name}（ID {rid}）")
@@ -104,14 +106,16 @@ def main():
 
         data = creative.gather(db, rid)
         stem = os.path.join(HERE, "out", "daily", "media", f"20261220_backfill_{rid}")
-        layout = creative.card(data, line, stem + "_card.jpg")
+        layout = creative.card(data, line, stem + "_card.jpg", title=args.title)
         variant = creative.REEL_VARIANTS[n % len(creative.REEL_VARIANTS)]
-        creative.reel(data, line, channel, stem + f"_reel_{variant}.mp4", variant=variant)
+        if args.redo and st.get("variant"):
+            variant = st["variant"]
+        creative.reel(data, line, channel, stem + f"_reel_{variant}.mp4", variant=variant, title=args.title)
         print(f"  画像 {layout}・動画 {variant}・写真 {len(data['photos'])} 枚・参考 {channel}")
         if args.dry_run:
             continue
 
-        img = st.get("img") or social.pe_upload(key, stem + "_card.jpg", "image/jpeg")
+        img = (None if args.redo else st.get("img")) or social.pe_upload(key, stem + "_card.jpg", "image/jpeg")
         st["img"] = img
         if x_id:
             pe_patch(key, x_id, {"media_ids": [img]})
@@ -127,6 +131,10 @@ def main():
         state[str(rid)] = st
         json.dump(state, open(STATE, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
 
+        if st.get("ig") and args.redo:
+            vid = social.pe_upload(key, stem + f"_reel_{variant}.mp4", "video/mp4")
+            pe_patch(key, st["ig"], {"media_ids": [vid]})
+            print(f"  Instagram の Reels の動画を差し替えました: {st['ig']}")
         if not st.get("ig"):
             vid = social.pe_upload(key, stem + f"_reel_{variant}.mp4", "video/mp4")
             r = data["road"]
