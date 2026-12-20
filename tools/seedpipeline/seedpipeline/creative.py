@@ -296,8 +296,8 @@ def gather(db: sqlite3.Connection, road_id: int) -> dict:
 
 
 def layout_for(photos) -> str:
-    """良い写真が 3 枚以上あり、うち 1 枚が風景なら A（写真が主役）。それ以外は B（地図が主役）"""
-    if len(photos) >= 3 and any(p["subject"] == "landscape" for p in photos):
+    """基本は B（地図が主役）。写真が充実している道（4 点以上が 3 枚以上、うち 5 点の風景写真がある）だけ A（写真が主役）"""
+    if len(photos) >= 3 and any(p["subject"] == "landscape" and (p["score"] or 0) >= 5 for p in photos):
         return "A"
     return "B"
 
@@ -324,7 +324,7 @@ def card(data: dict, line: str, out: str, layout: str | None = None) -> str:
     scores = [(f"絶景度 {m['scenery']:.1f}", True), (f"ワインディング {m['winding']:.1f}", False), (f"{m['km']:.1f}km", False)]
 
     if layout == "A":
-        hero_p, hero = next(((p, im) for p, im in imgs if p["subject"] == "landscape"), imgs[0])
+        hero_p, hero = max(imgs, key=lambda x: ((x[0]["subject"] == "landscape"), x[0]["score"] or 0))
         base = Image.new("RGBA", (W, H), NAVY + (255,))
         base.paste(cover(hero, W, 800, 0.55), (0, 0))
         base.alpha_composite(gradient(W, 440, 0, 220), (0, 360))
@@ -341,7 +341,7 @@ def card(data: dict, line: str, out: str, layout: str | None = None) -> str:
         base.paste(mp, (0, 800))
         x = 40
         for txt, hot in scores:
-            w, _ = pill(base, (x, 1196), txt, B(30), hot)
+            w, _ = pill(base, (x, 1164), txt, B(30), hot)
             x += w + 12
         d = ImageDraw.Draw(base)
         d.rectangle((0, 1280, W, H), fill=NAVY)
