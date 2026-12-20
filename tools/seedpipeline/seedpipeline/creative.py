@@ -252,10 +252,21 @@ def marker(base, xy, label, fnt, W):
         stext(base, (x + 26, y), label, fnt, anchor="lm", blur=4, alpha=230)
 
 
+def _short_credit(c: str) -> str:
+    """「撮影者 / CC BY-SA 3.0 / Wikimedia Commons」を、短い「撮影者 / 許諾」にする"""
+    parts = [x.strip() for x in re.sub(r"\s*/\s*Wikimedia Commons\s*$", "", c or "").split(" / ")]
+    who = re.sub(r"^(photo|Photo|写真)\s*[:：]\s*", "", parts[0])
+    who = re.sub(r"\s*\(.*?\)|\s+Taken with.*$", "", who).strip()
+    if len(who) > 22:
+        who = who[:21] + "…"
+    lic = next((x for x in parts[1:] if re.search(r"CC|Public domain|GFDL", x, re.I)), "")
+    return f"{who} / {lic}" if lic else who
+
+
 def credit_line(photos) -> str:
     names = []
     for p in photos:
-        c = re.sub(r"\s*/\s*Wikimedia Commons\s*$", "", p["credit"] or "")
+        c = _short_credit(p["credit"] or "")
         if c and c not in names:
             names.append(c)
     s = "写真: " + "、".join(names) + " / Wikimedia Commons　" if names else ""
@@ -295,9 +306,14 @@ def brand_panel(width: int, height: int = 230, radius: int = 0) -> Image.Image:
     x = 36 + isz + 34
     d.text((x, 34), "ZEKKEI-DO", font=B(24), fill=BRAND_BLUE)
     d.text((x - 2, 64), "絶景道", font=B(58), fill=INK)
-    d.text((x + 196, 98), "iPhone・無料", font=M(24), fill=(110, 118, 128), anchor="ls")
-    for i, ln in enumerate(wrap(TAGLINE, M(27), width - x - 30, 2)):
-        d.text((x, 148 + i * 36), ln, font=M(27), fill=(52, 58, 66))
+    d.text((x + 196, 118), "iPhone・無料", font=M(24), fill=(110, 118, 128), anchor="ls")
+    head, _, tail = TAGLINE.partition("、")
+    lines = [head + "、", tail] if tail else wrap(TAGLINE, M(27), width - x - 30, 2)
+    fs = 27
+    while fs > 20 and max(d.textlength(ln, font=M(fs)) for ln in lines) > width - x - 26:
+        fs -= 1
+    for i, ln in enumerate(lines):
+        d.text((x, 146 + i * (fs + 9)), ln, font=M(fs), fill=(52, 58, 66))
     return p
 
 
@@ -376,10 +392,10 @@ def card(data: dict, line: str, out: str, layout: str | None = None) -> str:
         base = Image.new("RGBA", (W, H), NAVY + (255,))
         base.paste(cover(hero, W, 740, 0.55), (0, 0))
         base.alpha_composite(gradient(W, 440, 0, 220), (0, 300))
-        stext(base, (60, 488), m["pref"], M(38))
-        stext(base, (56, 540), m["name"], fit_font(m["name"], 800, 92, W - 112))
-        for i, ln in enumerate(wrap(line, M(34), W - 120, 1)):
-            stext(base, (60, 670 + i * 46), ln, M(34))
+        stext(base, (60, 446), m["pref"], M(38))
+        stext(base, (56, 498), m["name"], fit_font(m["name"], 800, 92, W - 112))
+        for i, ln in enumerate(wrap(line, M(34), W - 120, 2)):
+            stext(base, (60, 628 + i * 48), ln, M(34))
         mh = H - PH - 740
         mp, proj = render_map(data["coords"], W, mh, pad=0.13)
         mp = mp.convert("RGBA")
@@ -432,7 +448,10 @@ def card(data: dict, line: str, out: str, layout: str | None = None) -> str:
         for i, ln in enumerate(wrap(line, M(34), W - 116, 1)):
             stext(base, (58, H - PH - 100), ln, M(34))
     cr = credit_line(used)
-    stext(base, (W - 22, H - PH - 14), cr, M(17 if len(cr) < 70 else 14), fill=(232, 238, 245), anchor="rs", blur=3, alpha=200)
+    fs = 17
+    while fs > 11 and ImageDraw.Draw(base).textlength(cr, font=M(fs)) > W - 44:
+        fs -= 1
+    stext(base, (W - 22, H - PH - 14), cr, M(fs), fill=(232, 238, 245), anchor="rs", blur=3, alpha=200)
     base.alpha_composite(brand_panel(W, PH), (0, H - PH))
     os.makedirs(os.path.dirname(out), exist_ok=True)
     base.convert("RGB").save(out, quality=92)
