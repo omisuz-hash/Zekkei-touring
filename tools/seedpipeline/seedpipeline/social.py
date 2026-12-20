@@ -284,6 +284,7 @@ def pe_upload(key: str, path: str, content_type: str, wait_s: int = 300) -> str:
     else:
         body = raw
         headers.setdefault("Content-Type", content_type)
+    headers.setdefault("User-Agent", "zekkeido-seedpipeline/1.0")   # 送信先は Python 標準の名乗りを拒否する
     req = urllib.request.Request(url, data=body, method=method, headers=headers)
     urllib.request.urlopen(req, timeout=300).read()
     pe_post(key, f"/media/{mid}/complete", {})
