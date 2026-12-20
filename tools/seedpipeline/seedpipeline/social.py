@@ -306,7 +306,8 @@ def latest_news(out_dir: str) -> str | None:
 
 def run(db_path: str, news_path: str, pe_key: str | None, gemini_key: str | None, model: str,
         max_n: int = MAX_PER_RUN, dry_run: bool = False, now: datetime | None = None,
-        report_dir: str | None = None, log=print, draft: bool = False, pause_file: str | None = None) -> int:
+        report_dir: str | None = None, log=print, draft: bool = False, pause_file: str | None = None,
+        first_at: datetime | None = None) -> int:
     now = now or datetime.now(JST)
     if pause_file and os.path.exists(pause_file):
         log(f"紹介投稿は一時停止中です（{pause_file} があります）。何もしません。")
@@ -334,7 +335,7 @@ def run(db_path: str, news_path: str, pe_key: str | None, gemini_key: str | None
         gl = gemini_lines(gemini_key, model, road, now.month, x_budget(video, road)) if gemini_key else None
         xl, tl = gl or fallback_lines(road)
         xt, tt = compose(video, road, xl, tl)
-        when = post_time(now, i)
+        when = (first_at.astimezone(JST) + timedelta(hours=i)) if first_at else post_time(now, i)
         while when.isoformat() in used_slots:     # 前回の実行で同じ時刻に入れた投稿と重ねない
             when += timedelta(hours=1)
         used_slots.add(when.isoformat())
