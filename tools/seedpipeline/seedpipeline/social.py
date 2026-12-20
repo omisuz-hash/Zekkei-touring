@@ -1,7 +1,9 @@
-"""新着動画で見つかった道の紹介投稿を、PostEverywhere に「承認待ちの下書き」として作る（自動化の第 2 段階）。
+"""新着動画で見つかった道の紹介投稿を、PostEverywhere に予約する（自動化の第 3 段階）。
 
-公開はしない。Omi が PostEverywhere の Approvals で文面を確かめ、承認したものだけが出る。
-X と Threads を 1 つの下書きにまとめ、文面は媒体ごとに分ける。
+既定は承認なしの直接予約（2026-12-20 に Omi 氏の了承を得て切り替え）。
+承認を挟みたいときは --draft（または環境変数 ZEKKEI_SOCIAL_MODE=draft）で、Approvals に承認待ちとして入れる。
+止めたいときは out/.social_pause というファイルを置く（中身は空でよい）。
+X と Threads を 1 つの投稿にまとめ、文面は媒体ごとに分ける。
 
 選ぶ基準
   * いま紹介できる道（形状が確かで、冬に走りにくい記載がない）
@@ -259,12 +261,11 @@ def posted_names(key: str) -> set[str] | None:
     return names if ok else None
 
 
-def create_draft(key: str, x_text: str, th_text: str, when: datetime) -> str:
+def create_post(key: str, x_text: str, th_text: str, when: datetime, draft: bool = False) -> str:
+    """予約投稿を作る。draft=True なら承認待ちの下書き（承認すると、その時刻で予約に変わる）"""
     body = {
         "content": x_text,
         "account_ids": [ACCOUNTS["x"], ACCOUNTS["threads"]],
-        "draft": True,
-        "request_approval": True,
         "scheduled_for": when.isoformat(),
         "timezone": "Asia/Tokyo",
         "platform_content": {
@@ -272,11 +273,13 @@ def create_draft(key: str, x_text: str, th_text: str, when: datetime) -> str:
             "threads": {"content": th_text, "settings": {"topicTag": "ツーリング", "linkAttachment": APP_URL}},
         },
     }
+    if draft:
+        body.update({"draft": True, "request_approval": True})
     d = pe_post(key, "/posts", body)
     data = d.get("data") or d
     pid = data.get("id") or data.get("post_id") or (data.get("post") or {}).get("id")
     if not pid:
-        raise HTTPError(0, f"下書きの ID が応答にありません: {json.dumps(d, ensure_ascii=False)[:300]}")
+        raise HTTPError(0, f"投稿の ID が応答にありません: {json.dumps(d, ensure_ascii=False)[:300]}")
     return str(pid)
 
 
@@ -303,8 +306,12 @@ def latest_news(out_dir: str) -> str | None:
 
 def run(db_path: str, news_path: str, pe_key: str | None, gemini_key: str | None, model: str,
         max_n: int = MAX_PER_RUN, dry_run: bool = False, now: datetime | None = None,
-        report_dir: str | None = None, log=print) -> int:
+        report_dir: str | None = None, log=print, draft: bool = False, pause_file: str | None = None) -> int:
     now = now or datetime.now(JST)
+    if pause_file and os.path.exists(pause_file):
+        log(f"紹介投稿は一時停止中です（{pause_file} があります）。何もしません。")
+        return 0
+    kind = "承認待ちの下書き" if draft else "予約投稿"
     with open(news_path, encoding="utf-8") as f:
         news = json.load(f)
     db = sqlite3.connect(db_path, timeout=120)
@@ -316,42 +323,48 @@ def run(db_path: str, news_path: str, pe_key: str | None, gemini_key: str | None
         posted = set()
     picks = pick(news, posted, drafted_roads(db), max_n)
     if not picks:
-        log("下書きにする道はありません（基準に合う新着が無い、または紹介済み）。")
+        log("紹介する道はありません（基準に合う新着が無い、または紹介済み）。")
         return 0
 
-    lines_md = [f"# 紹介投稿の下書き {now.astimezone(JST):%Y-%m-%d %H:%M}", ""]
+    used_slots = {r[0] for r in db.execute("select scheduled_for from social_drafts where scheduled_for >= ?",
+                                           (now.astimezone(JST).isoformat(),))}
+    lines_md = [f"# 紹介投稿（{kind}） {now.astimezone(JST):%Y-%m-%d %H:%M}", ""]
     made = 0
     for i, (video, road) in enumerate(picks):
         gl = gemini_lines(gemini_key, model, road, now.month, x_budget(video, road)) if gemini_key else None
         xl, tl = gl or fallback_lines(road)
         xt, tt = compose(video, road, xl, tl)
         when = post_time(now, i)
+        while when.isoformat() in used_slots:     # 前回の実行で同じ時刻に入れた投稿と重ねない
+            when += timedelta(hours=1)
+        used_slots.add(when.isoformat())
         log(f"候補: {road['name']}（{road.get('prefecture', '')}）/ {short_channel(video.get('channel', ''))} / "
-            f"X {x_weight(xt)}/{X_LIMIT}・Threads {len(tt)}/{THREADS_LIMIT} / 公開の目安 {when:%m/%d %H:%M}"
+            f"X {x_weight(xt)}/{X_LIMIT}・Threads {len(tt)}/{THREADS_LIMIT} / 公開 {when:%m/%d %H:%M}"
             + ("" if gl else "（説明は要約から作成）"))
         pid = ""
         if dry_run or not pe_key:
             log("  確認のみ（PostEverywhere には登録していません）")
         else:
             try:
-                pid = create_draft(pe_key, xt, tt, when)
+                pid = create_post(pe_key, xt, tt, when, draft=draft)
             except HTTPError as e:
-                log(f"  下書きの作成に失敗しました: {str(e)[:200]}")
+                log(f"  {kind}の作成に失敗しました: {str(e)[:200]}")
                 continue
             db.execute("insert or replace into social_drafts(road_id, video_id, pe_post_id, scheduled_for, x_text, threads_text)"
                        " values (?,?,?,?,?,?)", (road["id"], video["video_id"], pid, when.isoformat(), xt, tt))
             db.commit()
             made += 1
-            log(f"  下書きを作成しました（PostEverywhere の Approvals で確認できます）: {pid}")
+            log(f"  {kind}を作成しました（{when:%m/%d %H:%M} 公開"
+                + ("。PostEverywhere の Approvals で承認してください" if draft else "") + f"）: {pid}")
         lines_md += [f"## {road['name']}（{road.get('prefecture', '')}）", "",
                      f"- 動画: {video.get('title', '')}（{video.get('channel', '')}）",
-                     f"- 公開の目安: {when:%Y-%m-%d %H:%M}", f"- 下書き ID: {pid or '（未登録）'}", "",
+                     f"- 公開: {when:%Y-%m-%d %H:%M}（{kind}）", f"- 投稿 ID: {pid or '（未登録）'}", "",
                      "### X", "", "```", xt, "```", "", "### Threads", "", "```", tt, "```", ""]
     if report_dir:
         os.makedirs(report_dir, exist_ok=True)
-        path = os.path.join(report_dir, f"{now.astimezone(JST):%Y%m%d_%H%M}_drafts.md")
+        path = os.path.join(report_dir, f"{now.astimezone(JST):%Y%m%d_%H%M}_social.md")
         with open(path, "w", encoding="utf-8") as f:
             f.write("\n".join(lines_md))
         log(f"文面の控え → {path}")
-    log(f"下書き {made} 本を作成しました。" if not dry_run else f"候補 {len(picks)} 本（確認のみ）。")
+    log(f"{kind} {made} 本を作成しました。" if not dry_run else f"候補 {len(picks)} 本（確認のみ）。")
     return 0

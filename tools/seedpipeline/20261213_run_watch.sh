@@ -3,7 +3,7 @@
 # launchd（20261213_install_watch.sh で登録）から呼ばれる前提。手動実行も可。
 #
 #   新着の検知 → その日の新着だけを取り込み → 写真の審査と差し替え → 書き出し → Supabase へ流し込み
-#   → 紹介投稿の下書き（PostEverywhere の承認待ち）
+#   → 紹介投稿の予約（PostEverywhere。止めるときは out/.social_pause を置く）
 #
 # 週一の収集（20260904_run_daily.sh）は検索から広く拾う。こちらは貢献の多い投稿者の新着だけを見る。
 # 新着が無い日は、書き出しと流し込みを行わずに終わる。
@@ -63,13 +63,13 @@ if [[ -f "$HOME/.zekkei_supabase" ]]; then
 else
   echo "~/.zekkei_supabase が無いため、Supabase への流し込みは行っていません"
 fi
-# 6. 紹介投稿の下書き（PostEverywhere の Approvals に入る。公開はしない。失敗してもアプリの反映には影響しない）
+# 6. 紹介投稿の予約（12:00 公開。止めるときは out/.social_pause を置く。失敗してもアプリの反映には影響しない）
 if [[ -f "$HOME/.zekkei_pe" ]]; then
   # shellcheck disable=SC1090
   source "$HOME/.zekkei_pe"
-  python3 20261220_pe_drafts.py || echo "紹介投稿の下書き作成に失敗しました（続行します）"
+  python3 20261220_pe_drafts.py || echo "紹介投稿の予約に失敗しました（続行します）"
 else
-  echo "~/.zekkei_pe が無いため、紹介投稿の下書きは作っていません（20261220_set_pe_key.sh で保存できます）"
+  echo "~/.zekkei_pe が無いため、紹介投稿は予約していません（20261220_set_pe_key.sh で保存できます）"
 fi
 
 echo "== $(date '+%Y-%m-%d %H:%M') 終了 (exit $STATUS) =="

@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""新着動画で見つかった道の紹介投稿を、PostEverywhere に承認待ちの下書きとして作る。
+"""新着動画で見つかった道の紹介投稿を、PostEverywhere に予約する。
 
 毎日の取り込み（20261213_run_watch.sh）の最後に呼ばれる。手動でも実行できる。
-公開はしない。PostEverywhere の Approvals で承認したものだけが公開される。
+既定は承認なしの直接予約。--draft を付けると、Approvals に承認待ちとして入れる。
+止めたいときは out/.social_pause を置く（touch out/.social_pause、再開は rm out/.social_pause）。
 
   python3 20261220_pe_drafts.py --dry-run        文面だけ作って表示（登録しない）
-  python3 20261220_pe_drafts.py                  最新の取り込み結果から下書きを作る
+  python3 20261220_pe_drafts.py                  最新の取り込み結果から予約する
+  python3 20261220_pe_drafts.py --draft          承認待ちの下書きとして入れる
   python3 20261220_pe_drafts.py --news out/daily/20261217_0701_news.json
 
 キー: PE_API_KEY（~/.zekkei_pe）、GEMINI_API_KEY（~/.zekkei_keys。無ければ説明文は要約から作る）
@@ -21,10 +23,11 @@ from seedpipeline import social  # noqa: E402
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="紹介投稿の下書きを PostEverywhere に作る")
+    ap = argparse.ArgumentParser(description="紹介投稿を PostEverywhere に予約する")
     ap.add_argument("--news", help="取り込み結果の JSON（既定は out/daily の最新）")
     ap.add_argument("--db", default=os.path.join(HERE, "out", "seedpipeline.sqlite"))
-    ap.add_argument("--max", type=int, default=social.MAX_PER_RUN, help="1 回に作る下書きの上限")
+    ap.add_argument("--max", type=int, default=social.MAX_PER_RUN, help="1 回に作る投稿の上限")
+    ap.add_argument("--draft", action="store_true", help="承認待ちの下書きとして入れる（既定は直接予約）")
     ap.add_argument("--dry-run", action="store_true", help="文面を作って表示するだけ（PostEverywhere に登録しない）")
     ap.add_argument("--no-gemini", action="store_true", help="説明文を要約から作る（Gemini を使わない）")
     args = ap.parse_args()
@@ -40,8 +43,10 @@ def main() -> int:
     gem = None if args.no_gemini else (os.environ.get("GEMINI_API_KEY", "").strip() or None)
     model = os.environ.get("GEMINI_MODEL", "gemini-3.6-flash")
     print(f"取り込み結果: {os.path.relpath(news, HERE)}")
+    draft = args.draft or os.environ.get("ZEKKEI_SOCIAL_MODE", "").strip().lower() == "draft"
     return social.run(args.db, news, pe_key, gem, model, max_n=args.max, dry_run=args.dry_run,
-                      report_dir=os.path.join(HERE, "out", "daily"))
+                      report_dir=os.path.join(HERE, "out", "daily"), draft=draft,
+                      pause_file=os.path.join(HERE, "out", ".social_pause"))
 
 
 if __name__ == "__main__":
