@@ -18,6 +18,7 @@ import json
 import os
 import re
 import sqlite3
+import time
 import unicodedata
 from datetime import datetime, timedelta, timezone
 
@@ -26,7 +27,7 @@ from .http import HTTPError, request
 PE_API = "https://app.posteverywhere.ai/api/v1"
 GEMINI_API = "https://generativelanguage.googleapis.com/v1beta"
 JST = timezone(timedelta(hours=9))
-ACCOUNTS = {"x": 12667, "threads": 12824}
+ACCOUNTS = {"x": 12667, "threads": 12824, "instagram": 12821}
 APP_URL = "https://apps.apple.com/jp/app/id6822182725"
 X_FIRST_COMMENT = ("この道の詳細は「絶景道」で見られます。\n立ち寄りスポット、Googleマップへの書き出し、他のライダーの評価。\n"
                    f"全国3,000本以上。iPhone・無料。\n{APP_URL}")
@@ -261,7 +262,71 @@ def posted_names(key: str) -> set[str] | None:
     return names if ok else None
 
 
-def create_post(key: str, x_text: str, th_text: str, when: datetime, draft: bool = False) -> str:
+def pe_upload(key: str, path: str, content_type: str, wait_s: int = 300) -> str:
+    """ファイルを PostEverywhere に上げて media_id を返す（受け付け → 送信 → 完了 → 準備完了まで待つ）"""
+    import urllib.request
+    import uuid
+    size = os.path.getsize(path)
+    d = pe_post(key, "/media/upload", {"filename": os.path.basename(path), "content_type": content_type, "size": size})
+    data = d.get("data") or d
+    mid, url = data.get("media_id") or data.get("id"), data.get("upload_url")
+    um = data.get("upload_method") or {}
+    method = (um.get("method") or "PUT").upper() if isinstance(um, dict) else str(um).upper()
+    headers = dict(um.get("headers") or {}) if isinstance(um, dict) else {}
+    with open(path, "rb") as f:
+        raw = f.read()
+    if method == "POST":   # 画像: multipart の file 欄で送る
+        bd = uuid.uuid4().hex
+        body = (f"--{bd}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{os.path.basename(path)}\"\r\n"
+                f"Content-Type: {content_type}\r\n\r\n").encode() + raw + f"\r\n--{bd}--\r\n".encode()
+        headers = {k: v for k, v in headers.items() if k.lower() != "content-type"}
+        headers["Content-Type"] = f"multipart/form-data; boundary={bd}"
+    else:
+        body = raw
+        headers.setdefault("Content-Type", content_type)
+    req = urllib.request.Request(url, data=body, method=method, headers=headers)
+    urllib.request.urlopen(req, timeout=300).read()
+    pe_post(key, f"/media/{mid}/complete", {})
+    t0 = time.time()
+    while time.time() - t0 < wait_s:
+        st = (pe_get(key, f"/media/{mid}").get("data") or {})
+        if (st.get("media_status") or st.get("status")) == "ready":
+            return str(mid)
+        if (st.get("media_status") or "") == "failed":
+            raise HTTPError(0, f"メディアの処理に失敗しました: {json.dumps(st, ensure_ascii=False)[:200]}")
+        time.sleep(5)
+    raise HTTPError(0, "メディアの準備が時間内に終わりませんでした")
+
+
+def instagram_caption(video: dict, road: dict, th_line: str) -> str:
+    name, pref = display_name(road["name"]), road.get("prefecture", "")
+    sp = short_pref(pref)
+    ch = short_channel(video.get("channel", ""))
+    tags = ["#絶景道", "#バイク", "#ツーリング", f"#{sp}ツーリング" if sp else "", "#ツーリングスポット", "#バイク好きと繋がりたい"]
+    return "\n".join([
+        f"【{name}（{pref}）】" if pref else f"【{name}】", th_line,
+        f"{road.get('start_label', '')} 〜 {road.get('end_label', '')} {road.get('length_km')}km", "",
+        f"絶景度 {float(road.get('scenery') or 0):.1f} ／ ワインディング {float(road.get('winding') or 0):.1f}",
+        f"{ch} さんの YouTube 動画を参考にしました。", "",
+        "立ち寄りスポット、Googleマップへの書き出し、他のライダーの評価は「絶景道」で。",
+        "全国3,000本以上。iPhone・無料。アプリはプロフィールのリンクから。", "",
+        " ".join(t for t in tags if t)])
+
+
+def create_reel(key: str, caption: str, media_id: str, when: datetime) -> str:
+    body = {"content": caption, "account_ids": [ACCOUNTS["instagram"]], "media_ids": [media_id],
+            "scheduled_for": when.isoformat(), "timezone": "Asia/Tokyo",
+            "platform_content": {"instagram": {"content": caption, "contentType": "Reels"}}}
+    d = pe_post(key, "/posts", body)
+    data = d.get("data") or d
+    pid = data.get("id") or data.get("post_id") or (data.get("post") or {}).get("id")
+    if not pid:
+        raise HTTPError(0, f"投稿の ID が応答にありません: {json.dumps(d, ensure_ascii=False)[:300]}")
+    return str(pid)
+
+
+def create_post(key: str, x_text: str, th_text: str, when: datetime, draft: bool = False,
+                media_ids: list[str] | None = None) -> str:
     """予約投稿を作る。draft=True なら承認待ちの下書き（承認すると、その時刻で予約に変わる）"""
     body = {
         "content": x_text,
@@ -273,6 +338,13 @@ def create_post(key: str, x_text: str, th_text: str, when: datetime, draft: bool
             "threads": {"content": th_text, "settings": {"topicTag": "ツーリング", "linkAttachment": APP_URL}},
         },
     }
+    if media_ids:
+        body["media_ids"] = media_ids
+        # 画像を付けるとリンクカードは使えない（文字だけの投稿のための設定）ので、App Store の URL を本文に入れる
+        body["platform_content"]["threads"]["settings"].pop("linkAttachment", None)
+        th = body["platform_content"]["threads"]["content"]
+        if APP_URL not in th:
+            body["platform_content"]["threads"]["content"] = th.replace(THREADS_TAIL, THREADS_TAIL + "\n" + APP_URL)
     if draft:
         body.update({"draft": True, "request_approval": True})
     d = pe_post(key, "/posts", body)
@@ -290,6 +362,10 @@ def ledger(db: sqlite3.Connection) -> None:
         road_id integer, video_id text, pe_post_id text, scheduled_for text,
         x_text text, threads_text text, created_at text default (datetime('now')),
         primary key (road_id, video_id))""")
+    cols = {r[1] for r in db.execute("pragma table_info(social_drafts)")}
+    for c in ("layout", "reel_variant", "ig_post_id", "card_path", "reel_path"):
+        if c not in cols:
+            db.execute(f"alter table social_drafts add column {c} text")
 
 
 def drafted_roads(db: sqlite3.Connection, days: int = REPOST_DAYS) -> set[int]:
@@ -302,12 +378,44 @@ def latest_news(out_dir: str) -> str | None:
     return files[-1] if files else None
 
 
+# ---------------------------------------------------------------- 画像と動画
+
+def make_media(db, video: dict, road: dict, line: str, now: datetime, log) -> tuple[str, str, str, str]:
+    """紹介カードと Reels 用の動画を作る。失敗しても投稿は止めない（文字だけで出す）"""
+    try:
+        from . import creative
+    except Exception as e:   # 画像ライブラリが無いなど
+        log(f"  画像と動画は作りません（{str(e)[:80]}）")
+        return "", "", "", ""
+    out_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "out", "daily", "media")
+    stem = os.path.join(out_dir, f"{now.astimezone(JST):%Y%m%d}_{road['id']}")
+    layout = variant = card_path = reel_path = ""
+    try:
+        data = creative.gather(db, road["id"])
+        if not data["coords"]:
+            raise ValueError("形状がありません")
+        card_path = stem + "_card.jpg"
+        layout = creative.card(data, line, card_path)
+        n_reels = db.execute("select count(*) from social_drafts where reel_variant is not null and reel_variant != ''").fetchone()[0]
+        variant = creative.REEL_VARIANTS[n_reels % len(creative.REEL_VARIANTS)]   # 版を交互にして反応を比べる
+        reel_path = stem + f"_reel_{variant}.mp4"
+        creative.reel(data, line, short_channel(video.get("channel", "")), reel_path, variant=variant)
+        log(f"  画像（{layout}）と動画（{variant}）を作成しました")
+    except Exception as e:
+        log(f"  画像・動画の作成に失敗しました（文字だけで投稿します）: {str(e)[:160]}")
+        if card_path and not os.path.exists(card_path):
+            card_path, layout = "", ""
+        if reel_path and not os.path.exists(reel_path):
+            reel_path, variant = "", ""
+    return layout, variant, card_path, reel_path
+
+
 # ---------------------------------------------------------------- 本体
 
 def run(db_path: str, news_path: str, pe_key: str | None, gemini_key: str | None, model: str,
         max_n: int = MAX_PER_RUN, dry_run: bool = False, now: datetime | None = None,
         report_dir: str | None = None, log=print, draft: bool = False, pause_file: str | None = None,
-        first_at: datetime | None = None) -> int:
+        first_at: datetime | None = None, media: bool = True) -> int:
     now = now or datetime.now(JST)
     if pause_file and os.path.exists(pause_file):
         log(f"紹介投稿は一時停止中です（{pause_file} があります）。何もしません。")
@@ -342,24 +450,44 @@ def run(db_path: str, news_path: str, pe_key: str | None, gemini_key: str | None
         log(f"候補: {road['name']}（{road.get('prefecture', '')}）/ {short_channel(video.get('channel', ''))} / "
             f"X {x_weight(xt)}/{X_LIMIT}・Threads {len(tt)}/{THREADS_LIMIT} / 公開 {when:%m/%d %H:%M}"
             + ("" if gl else "（説明は要約から作成）"))
-        pid = ""
+        pid, ig_pid, layout, variant, card_path, reel_path = "", "", "", "", "", ""
+        if media:
+            layout, variant, card_path, reel_path = make_media(db, video, road, xl, now, log)
         if dry_run or not pe_key:
             log("  確認のみ（PostEverywhere には登録していません）")
         else:
+            mids = []
+            if card_path:
+                try:
+                    mids = [pe_upload(pe_key, card_path, "image/jpeg")]
+                except Exception as e:
+                    log(f"  画像の送信に失敗しました（文字だけで投稿します）: {str(e)[:160]}")
             try:
-                pid = create_post(pe_key, xt, tt, when, draft=draft)
+                pid = create_post(pe_key, xt, tt, when, draft=draft, media_ids=mids)
             except HTTPError as e:
                 log(f"  {kind}の作成に失敗しました: {str(e)[:200]}")
                 continue
-            db.execute("insert or replace into social_drafts(road_id, video_id, pe_post_id, scheduled_for, x_text, threads_text)"
-                       " values (?,?,?,?,?,?)", (road["id"], video["video_id"], pid, when.isoformat(), xt, tt))
+            if reel_path and not draft:
+                try:
+                    vid = pe_upload(pe_key, reel_path, "video/mp4")
+                    ig_pid = create_reel(pe_key, instagram_caption(video, road, tl), vid, when)
+                    log(f"  Instagram の Reels も予約しました（{variant}）: {ig_pid}")
+                except Exception as e:
+                    log(f"  Instagram の Reels の予約に失敗しました: {str(e)[:200]}")
+            db.execute("insert or replace into social_drafts(road_id, video_id, pe_post_id, scheduled_for, x_text, threads_text,"
+                       " layout, reel_variant, ig_post_id, card_path, reel_path) values (?,?,?,?,?,?,?,?,?,?,?)",
+                       (road["id"], video["video_id"], pid, when.isoformat(), xt, tt, layout, variant, ig_pid,
+                        card_path, reel_path))
             db.commit()
             made += 1
             log(f"  {kind}を作成しました（{when:%m/%d %H:%M} 公開"
+                + (f"・画像 {layout}" if mids else "・文字のみ")
                 + ("。PostEverywhere の Approvals で承認してください" if draft else "") + f"）: {pid}")
         lines_md += [f"## {road['name']}（{road.get('prefecture', '')}）", "",
                      f"- 動画: {video.get('title', '')}（{video.get('channel', '')}）",
-                     f"- 公開: {when:%Y-%m-%d %H:%M}（{kind}）", f"- 投稿 ID: {pid or '（未登録）'}", "",
+                     f"- 公開: {when:%Y-%m-%d %H:%M}（{kind}）", f"- 投稿 ID: {pid or '（未登録）'}",
+                     f"- 画像: {card_path or 'なし'}（{layout or '-'}）", f"- 動画: {reel_path or 'なし'}（{variant or '-'}）",
+                     f"- Instagram: {ig_pid or '（未登録）'}", "",
                      "### X", "", "```", xt, "```", "", "### Threads", "", "```", tt, "```", ""]
     if report_dir:
         os.makedirs(report_dir, exist_ok=True)

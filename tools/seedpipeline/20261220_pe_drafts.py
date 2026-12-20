@@ -31,6 +31,7 @@ def main() -> int:
     ap.add_argument("--draft", action="store_true", help="承認待ちの下書きとして入れる（既定は直接予約）")
     ap.add_argument("--dry-run", action="store_true", help="文面を作って表示するだけ（PostEverywhere に登録しない）")
     ap.add_argument("--no-gemini", action="store_true", help="説明文を要約から作る（Gemini を使わない）")
+    ap.add_argument("--no-media", action="store_true", help="画像と動画を作らない（文字だけで投稿する）")
     ap.add_argument("--at", help="公開時刻を指定する（日本時間。例 2026-12-22T12:00）。2 本目以降は 1 時間ずつ後ろ")
     args = ap.parse_args()
 
@@ -57,7 +58,8 @@ def main() -> int:
     draft = args.draft or os.environ.get("ZEKKEI_SOCIAL_MODE", "").strip().lower() == "draft"
     return social.run(args.db, news, pe_key, gem, model, max_n=args.max, dry_run=args.dry_run,
                       report_dir=os.path.join(HERE, "out", "daily"), draft=draft,
-                      pause_file=os.path.join(HERE, "out", ".social_pause"), first_at=first_at)
+                      pause_file=os.path.join(HERE, "out", ".social_pause"), first_at=first_at,
+                      media=not args.no_media)
 
 
 if __name__ == "__main__":
