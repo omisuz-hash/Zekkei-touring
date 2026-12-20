@@ -125,13 +125,13 @@ def _caution_hint(road: dict, month: int) -> str:
     return ""
 
 
-def gemini_lines(api_key: str, model: str, road: dict, month: int) -> tuple[str, str] | None:
+def gemini_lines(api_key: str, model: str, road: dict, month: int, x_chars: int = 40) -> tuple[str, str] | None:
     """紹介文の 1 行（X 用・Threads 用）。失敗したら None（呼び出し側が要約から作る）"""
     prompt = (
         "バイクで走って気持ちのいい道を紹介する SNS 投稿の、説明の一文を書いてください。\n"
         "使ってよい事実は、下の「要約」と「注意点」に書かれていることだけです。誇張や断定（最高、必見など）は避けてください。\n"
         "絵文字、ハッシュタグ、URL、@ は入れないでください。道の名前と区間は別の行に出すので、繰り返さなくて構いません。\n"
-        "x_line: 全角 40 字以内。1〜2 文。体言止めを使ってよい。景色や走りの魅力に、必要なら注意を一言。\n"
+        f"x_line: 全角 {x_chars} 字以内（厳守）。1〜2 文。体言止めを使ってよい。景色や走りの魅力に、必要なら注意を一言。\n"
         "threads_line: 全角 100 字以内。です・ます調。景色や走りの魅力と、必要なら注意を一言（「〜にご注意を」で結んでよい）。\n\n"
         f"道: {road['name']}（{road.get('prefecture', '')}）\n"
         f"要約: {road.get('summary', '')}\n"
@@ -151,7 +151,7 @@ def gemini_lines(api_key: str, model: str, road: dict, month: int) -> tuple[str,
         return None
     xl, tl = d.get("x_line", "").strip(), d.get("threads_line", "").strip()
     bad = re.compile(r"https?://|#|＃|@|＠")
-    if not xl or not tl or bad.search(xl + tl) or len(xl) > 50 or len(tl) > 130:
+    if not xl or not tl or bad.search(xl + tl) or len(xl) > x_chars + 10 or len(tl) > 130:
         return None
     return xl, tl
 
@@ -176,9 +176,18 @@ def shorten(line: str) -> str:
     """説明の一文を一段短くする。読点があればそこで切る"""
     if len(line) <= 8:
         return ""
+    first = first_sentence(line)
+    if first and first != line and not line.endswith("…"):
+        return first
     body = line.rstrip("…。")
     cut = body.rfind("、", 0, len(body) - 1)
     return (body[:cut] if cut >= 6 else body[:-2]) + "…"
+
+
+def x_budget(video: dict, road: dict) -> int:
+    """X の本文に、説明の一文として入れられる全角の文字数"""
+    xt, _ = compose(video, road, "", "")
+    return max(10, (X_LIMIT - x_weight(xt) - 1) // 2)
 
 
 def compose(video: dict, road: dict, x_line: str, th_line: str) -> tuple[str, str]:
@@ -313,7 +322,7 @@ def run(db_path: str, news_path: str, pe_key: str | None, gemini_key: str | None
     lines_md = [f"# 紹介投稿の下書き {now.astimezone(JST):%Y-%m-%d %H:%M}", ""]
     made = 0
     for i, (video, road) in enumerate(picks):
-        gl = gemini_lines(gemini_key, model, road, now.month) if gemini_key else None
+        gl = gemini_lines(gemini_key, model, road, now.month, x_budget(video, road)) if gemini_key else None
         xl, tl = gl or fallback_lines(road)
         xt, tt = compose(video, road, xl, tl)
         when = post_time(now, i)
