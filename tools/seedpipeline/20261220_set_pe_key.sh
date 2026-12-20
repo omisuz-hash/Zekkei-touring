@@ -26,7 +26,7 @@ if [ "${1:-}" = "--check" ]; then
   KEY="$(bash -c "source '$DEST' >/dev/null 2>&1; printf '%s' \"\${PE_API_KEY:-}\"")"
   code="$(check_key "$KEY")"
   if [ "$code" = "200" ]; then echo "OK   PostEverywhere に接続できました"; exit 0; fi
-  echo "NG   接続できませんでした（HTTP $code）"; exit 1
+  echo "NG   接続できませんでした（HTTP ${code}）"; exit 1
 fi
 
 TMP="$(mktemp "${DEST}.tmp.XXXXXX")" || { echo "仮ファイルを作れませんでした。"; exit 1; }
@@ -64,7 +64,7 @@ if [ "$LOADED" != "$KEY" ]; then
 fi
 code="$(check_key "$LOADED")"
 if [ "$code" != "200" ]; then
-  echo "このキーでは PostEverywhere に接続できませんでした（HTTP $code）。"
+  echo "このキーでは PostEverywhere に接続できませんでした（HTTP ${code}）。"
   echo "キーの権限（Read と Write）と、コピーの漏れを確かめてください。何も変更せずに終わります。"
   exit 1
 fi
@@ -83,5 +83,5 @@ if [ "$(bash "$0" --check >/dev/null 2>&1; echo $?)" != "0" ]; then
   exit 1
 fi
 
-echo "保存しました: $DEST（この Mac のあなただけが読める設定）"
+echo "保存しました: ${DEST}（この Mac のあなただけが読める設定）"
 echo "OK   PostEverywhere に接続できました"
