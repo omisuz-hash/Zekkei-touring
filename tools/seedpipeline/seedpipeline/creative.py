@@ -262,6 +262,54 @@ def credit_line(photos) -> str:
     return s + MAP_CREDIT
 
 
+
+# ---------------------------------------------------------------- ブランド（アイコンとロゴ帯）
+
+ICON = os.path.join(os.path.dirname(os.path.dirname(HERE)), "ios", "ZekkeiTouring", "Resources", "Assets.xcassets",
+                    "AppIcon.appiconset", "icon_1024.png")
+TAGLINE = "走って気持ちのいい道を、ライダー同士で共有する道の口コミ地図です。"
+BRAND_BLUE = (52, 104, 176)
+INK = (26, 30, 36)
+
+
+def icon(size: int) -> Image.Image:
+    """角を丸めたアプリのアイコン（RGBA）"""
+    im = Image.open(ICON).convert("RGBA").resize((size, size), Image.LANCZOS)
+    mask = Image.new("L", (size * 4, size * 4), 0)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, size * 4 - 1, size * 4 - 1), radius=int(size * 4 * 0.225), fill=255)
+    im.putalpha(mask.resize((size, size), Image.LANCZOS))
+    return im
+
+
+def brand_panel(width: int, height: int = 230, radius: int = 0) -> Image.Image:
+    """アイコン・ZEKKEI-DO・絶景道・説明文の帯（白地）"""
+    p = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    d = ImageDraw.Draw(p)
+    d.rounded_rectangle((0, 0, width - 1, height - 1), radius=radius, fill=(255, 255, 255, 250))
+    isz = height - 76
+    ic = icon(isz)
+    sh = Image.new("RGBA", p.size, (0, 0, 0, 0))
+    ImageDraw.Draw(sh).rounded_rectangle((36, 42, 36 + isz, 42 + isz), radius=int(isz * 0.225), fill=(0, 0, 0, 70))
+    p.alpha_composite(sh.filter(ImageFilter.GaussianBlur(8)))
+    p.alpha_composite(ic, (36, 34))
+    x = 36 + isz + 34
+    d.text((x, 34), "ZEKKEI-DO", font=B(24), fill=BRAND_BLUE)
+    d.text((x - 2, 64), "絶景道", font=B(58), fill=INK)
+    d.text((x + 196, 98), "iPhone・無料", font=M(24), fill=(110, 118, 128), anchor="ls")
+    for i, ln in enumerate(wrap(TAGLINE, M(27), width - x - 30, 2)):
+        d.text((x, 148 + i * 36), ln, font=M(27), fill=(52, 58, 66))
+    return p
+
+
+def badge(base, xy=(48, 120), size=72):
+    """動画の各場面の左上に置く、小さなアイコンと名前"""
+    sh = Image.new("RGBA", base.size, (0, 0, 0, 0))
+    ImageDraw.Draw(sh).rounded_rectangle((xy[0], xy[1] + 4, xy[0] + size, xy[1] + size + 4), radius=int(size * 0.225),
+                                         fill=(0, 0, 0, 110))
+    base.alpha_composite(sh.filter(ImageFilter.GaussianBlur(6)))
+    base.alpha_composite(icon(size), xy)
+    stext(base, (xy[0] + size + 18, xy[1] + size // 2), "絶景道", B(40), anchor="lm", blur=5, alpha=200)
+
 # ---------------------------------------------------------------- 素材を集める
 
 def gather(db: sqlite3.Connection, road_id: int) -> dict:
@@ -313,7 +361,7 @@ def _meta(r):
 def card(data: dict, line: str, out: str, layout: str | None = None) -> str:
     layout = layout or layout_for(data["photos"])
     m = _meta(data["road"])
-    W, H = 1080, 1350
+    W, H, PH = 1080, 1350, 230   # PH: 下のロゴ帯の高さ
     imgs = []
     for p in data["photos"]:
         im = photo(p["url"])
@@ -326,37 +374,36 @@ def card(data: dict, line: str, out: str, layout: str | None = None) -> str:
     if layout == "A":
         hero_p, hero = max(imgs, key=lambda x: ((x[0]["subject"] == "landscape"), x[0]["score"] or 0))
         base = Image.new("RGBA", (W, H), NAVY + (255,))
-        base.paste(cover(hero, W, 800, 0.55), (0, 0))
-        base.alpha_composite(gradient(W, 440, 0, 220), (0, 360))
-        stext(base, (60, 548), m["pref"], M(38))
-        stext(base, (56, 600), m["name"], fit_font(m["name"], 800, 92, W - 112))
+        base.paste(cover(hero, W, 740, 0.55), (0, 0))
+        base.alpha_composite(gradient(W, 440, 0, 220), (0, 300))
+        stext(base, (60, 488), m["pref"], M(38))
+        stext(base, (56, 540), m["name"], fit_font(m["name"], 800, 92, W - 112))
         for i, ln in enumerate(wrap(line, M(34), W - 120, 1)):
-            stext(base, (60, 730 + i * 46), ln, M(34))
-        mp, proj = render_map(data["coords"], W, 480, pad=0.13)
+            stext(base, (60, 670 + i * 46), ln, M(34))
+        mh = H - PH - 740
+        mp, proj = render_map(data["coords"], W, mh, pad=0.13)
         mp = mp.convert("RGBA")
         pts = [proj(*c) for c in data["coords"]]
         route(mp, pts, width=9)
         marker(mp, pts[0], m["start"], B(28), W)
         marker(mp, pts[-1], m["end"], B(28), W)
-        base.paste(mp, (0, 800))
+        mp.alpha_composite(gradient(W, 140, 0, 150), (0, mh - 140))
+        base.paste(mp, (0, 740))
         x = 40
         for txt, hot in scores:
-            w, _ = pill(base, (x, 1164), txt, B(30), hot)
+            w, _ = pill(base, (x, 740 + mh - 96), txt, B(30), hot)
             x += w + 12
-        d = ImageDraw.Draw(base)
-        d.rectangle((0, 1280, W, H), fill=NAVY)
-        d.text((40, 1315), "絶景道", font=B(40), fill=WHITE, anchor="lm")
-        d.text((180, 1315), f"{APP_LINE} ｜ iPhone・無料", font=M(28), fill=(210, 220, 235), anchor="lm")
         used = [hero_p]
     else:
-        mp, proj = render_map(data["coords"], W + 160, H, pad=0.2)
-        base = mp.crop((80, 0, 80 + W, H)).convert("RGBA")
+        mp, proj = render_map(data["coords"], W + 160, H - PH + 60, pad=0.2)
+        base = Image.new("RGBA", (W, H), NAVY + (255,))
+        base.paste(mp.crop((80, 0, 80 + W, H - PH + 60)), (0, 0))
 
         def pj(lon, lat):
             x, y = proj(lon, lat)
             return x - 80, y
         base.alpha_composite(gradient(W, 420, 200, 0), (0, 0))
-        base.alpha_composite(gradient(W, 380, 0, 235), (0, H - 380))
+        base.alpha_composite(gradient(W, 420, 0, 235), (0, H - PH - 360))
         pts = [pj(*c) for c in data["coords"]]
         route(base, pts, width=12)
         marker(base, pts[0], m["start"], B(30), W)
@@ -364,32 +411,29 @@ def card(data: dict, line: str, out: str, layout: str | None = None) -> str:
         stext(base, (56, 60), m["pref"], M(38))
         stext(base, (52, 108), m["name"], fit_font(m["name"], 800, 92, W - 104))
         used = []
-        r = 88
+        r = 84
         for i, (p, im) in enumerate(imgs[:3]):
-            cx, cy = W - 140, 330 + i * 250
+            cx, cy = W - 136, 320 + i * 230
             sx, sy = pj(p["lng"], p["lat"])
             d = ImageDraw.Draw(base)
-            if 0 < sx < W and 0 < sy < H:
+            if 0 < sx < W and 0 < sy < H - PH:
                 d.line((sx, sy, cx - r, cy), fill=(255, 255, 255, 220), width=3)
                 d.ellipse((sx - 9, sy - 9, sx + 9, sy + 9), fill=WHITE)
             mask = Image.new("L", (r * 2, r * 2), 0)
             ImageDraw.Draw(mask).ellipse((0, 0, r * 2 - 1, r * 2 - 1), fill=255)
             d.ellipse((cx - r - 6, cy - r - 6, cx + r + 6, cy + r + 6), fill=WHITE)
             base.paste(cover(im, r * 2, r * 2), (cx - r, cy - r), mask)
-            stext(base, (cx, cy + r + 28), p["name"][:8], B(28), anchor="mm", blur=4, alpha=230)
+            stext(base, (cx, cy + r + 26), p["name"][:8], B(26), anchor="mm", blur=4, alpha=230)
             used.append(p)
         x = 56
         for txt, hot in scores:
-            w, _ = pill(base, (x, H - 250), txt, B(32), hot)
+            w, _ = pill(base, (x, H - PH - 190), txt, B(32), hot)
             x += w + 14
         for i, ln in enumerate(wrap(line, M(34), W - 116, 1)):
-            stext(base, (58, H - 150), ln, M(34))
-        d = ImageDraw.Draw(base)
-        d.text((58, H - 70), "絶景道", font=B(40), fill=WHITE, anchor="lm")
-        d.text((196, H - 70), "全国3,000本以上 ｜ iPhone・無料", font=M(28), fill=(220, 228, 240), anchor="lm")
+            stext(base, (58, H - PH - 100), ln, M(34))
     cr = credit_line(used)
-    ImageDraw.Draw(base).text((W - 24, H - 22 if layout == "B" else 1262), cr, font=M(17 if len(cr) < 70 else 14),
-                              fill=(228, 234, 242), anchor="rs")
+    stext(base, (W - 22, H - PH - 14), cr, M(17 if len(cr) < 70 else 14), fill=(232, 238, 245), anchor="rs", blur=3, alpha=200)
+    base.alpha_composite(brand_panel(W, PH), (0, H - PH))
     os.makedirs(os.path.dirname(out), exist_ok=True)
     base.convert("RGB").save(out, quality=92)
     return layout
@@ -459,24 +503,23 @@ def reel(data: dict, line: str, channel: str, out: str, variant: str = "v1", bgm
     def t_end(l):
         d = ImageDraw.Draw(l)
         stext(l, (64, 300), m["name"], fit_font(m["name"], 800, 84, W - 200))
-        y = 470
+        y = 450
         for lab, val, hot in (("絶景度", f"{m['scenery']:.1f}", True), ("ワインディング", f"{m['winding']:.1f}", False),
                               ("距離", f"{m['km']:.1f}km", False)):
-            d.rounded_rectangle((64, y, W - 184, y + 150), radius=28, fill=(ORANGE + (245,)) if hot else (255, 255, 255, 36))
-            d.text((104, y + 75), lab, font=M(44), fill=WHITE, anchor="lm")
-            d.text((W - 224, y + 75), val, font=B(72), fill=WHITE, anchor="rm")
-            y += 180
-        d.text((64, 1060), f"参考: {channel} さんの動画", font=M(36), fill=(225, 232, 242))
-        d.text((64, 1200), "絶景道", font=B(120), fill=WHITE)
-        d.text((64, 1360), APP_LINE, font=M(46), fill=WHITE)
-        d.rounded_rectangle((64, 1450, 704, 1546), radius=48, fill=WHITE)
-        d.text((384, 1498), "App Store で「絶景道」", font=B(40), fill=NAVY, anchor="mm")
-        d.text((64, 1580), "iPhone・無料", font=M(36), fill=(225, 232, 242))
+            d.rounded_rectangle((64, y, W - 184, y + 140), radius=28, fill=(ORANGE + (245,)) if hot else (255, 255, 255, 36))
+            d.text((104, y + 70), lab, font=M(44), fill=WHITE, anchor="lm")
+            d.text((W - 224, y + 70), val, font=B(70), fill=WHITE, anchor="rm")
+            y += 165
+        d.text((64, 960), f"参考: {channel} さんの動画", font=M(36), fill=(225, 232, 242))
+        l.alpha_composite(brand_panel(W - 128 - 60, 230, radius=36), (64, 1080))
+        d.rounded_rectangle((64, 1350, 704, 1446), radius=48, fill=WHITE)
+        d.text((384, 1398), "App Store で「絶景道」", font=B(40), fill=NAVY, anchor="mm")
     L_end = layer(t_end)
 
     def sc_hero(t, a, b):
         fr = _kb(hero, (t - a) / (b - a + 0.4), W, H, 1.0, 1.06, 0.2, 0.7).convert("RGBA")
         fr.alpha_composite(_fade(L_hero, _ease((t - a - 0.3) / 0.6)))
+        badge(fr)
         return fr
 
     def sc_map(t, a, b):
@@ -495,7 +538,8 @@ def reel(data: dict, line: str, channel: str, out: str, variant: str = "v1", bgm
         marker(fr, pts[0], m["start"], B(40), W)
         if prog >= 0.999:
             marker(fr, pts[-1], m["end"], B(40), W)
-        stext(fr, (64, 240), m["name"], fit_font(m["name"], 800, 72, W - 200))
+        badge(fr)
+        stext(fr, (64, 230), m["name"], fit_font(m["name"], 800, 72, W - 200))
         stext(fr, (64, 1340), f"{m['km'] * prog:4.1f} km", B(110))
         stext(fr, (70, 1480), f"{m['start']} → {m['end']}", fit_font(f"{m['start']} → {m['end']}", 500, 42, W - 200, 28))
         stext(fr, (W - 40, SAFE_BOTTOM), MAP_CREDIT, M(22), anchor="rs")
@@ -511,6 +555,7 @@ def reel(data: dict, line: str, channel: str, out: str, variant: str = "v1", bgm
         fr.alpha_composite(gradient(W, 700, 0, 200), (0, H - 700))
         pill(fr, (64, 1300), f"立ち寄りスポット {i + 1}/{n}", M(34))
         stext(fr, (60, 1380), p["name"], fit_font(p["name"], 800, 104, W - 200))
+        badge(fr)
         stext(fr, (W - 40, SAFE_BOTTOM), credit_line([p]).replace("　" + MAP_CREDIT, ""), M(22), anchor="rs")
         if i < n - 1 and (t - a) - i * seg > seg - 0.4:
             nxt = _kb(spots[i + 1][1], 0, W, H, 1.04, 1.12, 0.45, 0.55).convert("RGBA")
