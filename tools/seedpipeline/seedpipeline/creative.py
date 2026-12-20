@@ -430,7 +430,10 @@ def reel(data: dict, line: str, channel: str, out: str, variant: str = "v1", bgm
     m = _meta(data["road"])
     imgs = [(p, im) for p in data["photos"][:4] for im in [photo(p["url"])] if im]
     hero = next((im for p, im in imgs if p["subject"] == "landscape"), imgs[0][1] if imgs else None)
-    spots = imgs[:3] if hero is None else [x for x in imgs if x[1] is not hero][:3] or imgs[:1]
+    if variant == "v2" or hero is None:   # 冒頭に写真の場面が無い版は、写真をすべてスポットに回す
+        spots = imgs[:3]
+    else:
+        spots = [x for x in imgs if x[1] is not hero][:3] or imgs[:1]
 
     MZ = 1.08
     mbig, proj = render_map(data["coords"], int(W * MZ), int(H * MZ), pad=0.22)
