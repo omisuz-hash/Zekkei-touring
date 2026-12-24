@@ -166,7 +166,8 @@ POINTS_SCHEMA = {"type": "object", "properties": {"points": {"type": "array", "i
 def gemini_points(api_key: str, model: str, road: dict) -> list[str]:
     """動画のルートの場面に重ねる、道の魅力の短い語句（全角 10 字以内を 2 つ）。失敗したら空"""
     prompt = ("バイクで走って気持ちのいい道を紹介する短い動画に重ねる、道の魅力の見出しを 2 つ作ってください。\n"
-              "1 つは全角 10 字以内。体言止め。例: 「迫力の岩肌」「妙義山を一望」「海沿いの快走路」。\n"
+              "必ず 2 つ。それぞれ全角 4〜9 字の体言止めで、違う切り口にする（景色と走りなど）。"
+              "例: 「迫力の岩肌」「妙義山を一望」「海沿いの快走路」「連続ワインディング」。\n"
               "使ってよい事実は下の要約に書かれていることだけ。誇張（最高、必見など）、絵文字、記号は入れない。\n\n"
               f"道: {road['name']}（{road.get('prefecture', '')}）\n要約: {road.get('summary', '')}\n")
     body = {"contents": [{"role": "user", "parts": [{"text": prompt}]}],

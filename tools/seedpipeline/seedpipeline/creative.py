@@ -124,16 +124,17 @@ def _tile(z, x, y):
         return None
 
 
-def render_map(coords, width, height, pad=0.2, max_z=17):
-    """ルートが収まる最大のズームで航空写真を貼り合わせる。戻り値: (画像, 経緯度→画像座標)"""
+def render_map(coords, width, height, pad=0.2, max_z=17, fit=(1.0, 1.0), center=(0.5, 0.5)):
+    """ルートが収まる最大のズームで航空写真を貼り合わせる。戻り値: (画像, 経緯度→画像座標)
+    fit: ルートを収める範囲（幅・高さに対する割合）、center: ルートの中心を置く位置（割合）"""
     lons = [c[0] for c in coords]
     lats = [c[1] for c in coords]
     for z in range(max_z, 5, -1):
         x0, y1 = _px(min(lons), min(lats), z)
         x1, y0 = _px(max(lons), max(lats), z)
-        if (x1 - x0) <= width * (1 - 2 * pad) and (y1 - y0) <= height * (1 - 2 * pad):
+        if (x1 - x0) <= width * (1 - 2 * pad) * fit[0] and (y1 - y0) <= height * (1 - 2 * pad) * fit[1]:
             break
-    left, top = (x0 + x1) / 2 - width / 2, (y0 + y1) / 2 - height / 2
+    left, top = (x0 + x1) / 2 - width * center[0], (y0 + y1) / 2 - height * center[1]
     img = Image.new("RGB", (width, height), SEA)
     for tx in range(int(left // 256), int((left + width) // 256) + 1):
         for ty in range(int(top // 256), int((top + height) // 256) + 1):
@@ -512,7 +513,8 @@ def reel(data: dict, line: str, channel: str, out: str, variant: str = "v1", bgm
         spots = [x for x in imgs if x[1] is not hero][:3] or imgs[:1]
 
     MZ = 1.08
-    mbig, proj = render_map(data["coords"], int(W * MZ), int(H * MZ), pad=0.22)
+    # ルートは画面の上寄り（名前の下〜距離の表示の上）に収める
+    mbig, proj = render_map(data["coords"], int(W * MZ), int(H * MZ), pad=0.12, fit=(0.92, 0.5), center=(0.5, 0.46))
     ptsbig = [proj(*c) for c in data["coords"]]
     SAFE_BOTTOM = H - 330   # Reels の説明文とボタンにかからない位置
 
