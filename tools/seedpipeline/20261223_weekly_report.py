@@ -185,7 +185,9 @@ def main():
     path = os.path.join(folder, REPORT_NAME)
     head = "# 絶景道 SNS 反響レポート\n\n毎週金曜に自動で追記（新しい週が上）。作成: tools/seedpipeline/20261223_weekly_report.py\n\n"
     old = open(path, encoding="utf-8").read() if os.path.exists(path) else head
-    body = old[len(head):] if old.startswith(head) else old
+    # 以前の見出し（説明文が違っていても）を外し、週ごとの本文だけを残す
+    body = old[old.find("## "):] if old.startswith("# 絶景道 SNS 反響レポート") and "## " in old else (
+        "" if old.startswith("# 絶景道 SNS 反響レポート") else old)
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         f.write(head + section + "\n---\n\n" + body)
