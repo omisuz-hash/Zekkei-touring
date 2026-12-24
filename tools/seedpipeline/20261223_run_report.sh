@@ -1,5 +1,5 @@
 #!/bin/bash
-# 紹介投稿の週次レポートを作り、Google Drive のレポートに追記する（launchd から毎週月曜に呼ばれる）。
+# 紹介投稿の週次レポートを作り、Google Drive のレポートに追記する（launchd から毎週金曜に呼ばれる）。
 set -uo pipefail
 export PATH="/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 export LANG="ja_JP.UTF-8"

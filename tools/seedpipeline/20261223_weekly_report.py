@@ -183,7 +183,7 @@ def main():
     folder = DRIVE if os.path.isdir(DRIVE) else os.path.join(HERE, "out", "reports")
     os.makedirs(folder, exist_ok=True)
     path = os.path.join(folder, REPORT_NAME)
-    head = "# 絶景道 SNS 反響レポート\n\n毎週月曜に自動で追記（新しい週が上）。作成: tools/seedpipeline/20261223_weekly_report.py\n\n"
+    head = "# 絶景道 SNS 反響レポート\n\n毎週金曜に自動で追記（新しい週が上）。作成: tools/seedpipeline/20261223_weekly_report.py\n\n"
     old = open(path, encoding="utf-8").read() if os.path.exists(path) else head
     body = old[len(head):] if old.startswith(head) else old
     tmp = path + ".tmp"

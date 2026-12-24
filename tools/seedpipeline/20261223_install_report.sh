@@ -1,6 +1,6 @@
 #!/bin/bash
 # 「紹介投稿の週次レポート」を、Mac の launchd に登録する。
-#   ./20261223_install_report.sh           毎週月曜 08:23 に登録
+#   ./20261223_install_report.sh           毎週金曜 18:13 に登録
 #   ./20261223_install_report.sh --now     登録して、すぐ 1 回実行
 #   ./20261223_install_report.sh --remove  解除
 #
@@ -39,7 +39,7 @@ cat > "$TMP" <<PL
   <key>Label</key><string>$LABEL</string>
   <key>ProgramArguments</key><array><string>/bin/bash</string><string>$SCRIPT</string></array>
   <key>StartCalendarInterval</key><array>
-    <dict><key>Weekday</key><integer>1</integer><key>Hour</key><integer>8</integer><key>Minute</key><integer>23</integer></dict>
+    <dict><key>Weekday</key><integer>5</integer><key>Hour</key><integer>18</integer><key>Minute</key><integer>13</integer></dict>
   </array>
   <key>WorkingDirectory</key><string>$(pwd)</string>
   <key>StandardOutPath</key><string>$(pwd)/out/logs/report_launchd.out</string>
@@ -62,7 +62,7 @@ cp "$TMP" "$PLIST"
 # 4. 登録する。失敗したら元に戻す
 launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
 if launchctl bootstrap "$DOMAIN" "$PLIST" 2>/dev/null && launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1; then
-  echo "登録しました: 毎週月曜 08:23 に $SCRIPT を実行します。"
+  echo "登録しました: 毎週金曜 18:13 に $SCRIPT を実行します。"
 else
   echo "登録に失敗しました。元の状態に戻します。"
   launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
