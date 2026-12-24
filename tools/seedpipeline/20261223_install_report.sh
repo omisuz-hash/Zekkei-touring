@@ -77,8 +77,8 @@ else
   exit 1
 fi
 echo "状態確認:  launchctl print $DOMAIN/$LABEL | head -20"
-echo "ログ:      ls $(pwd)/out/logs/ | grep watch"
-echo "解除:      ./20261213_install_watch.sh --remove"
+echo "ログ:      ls $(pwd)/out/logs/ | grep report"
+echo "解除:      ./20261223_install_report.sh --remove"
 
 if [[ " $* " == *" --now "* ]]; then
   echo "今すぐ 1 回実行します（ログは out/logs/report_*.log に出ます）"
