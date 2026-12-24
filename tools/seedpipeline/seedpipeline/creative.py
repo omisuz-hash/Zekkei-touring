@@ -494,18 +494,19 @@ def _kb(img, t, W, H, z0=1.0, z1=1.08, fx0=0.5, fx1=0.5):
     return img.crop((int(x), int(y), int(x + vw), int(y + vh))).resize((W, H), Image.BICUBIC)
 
 
-REEL_VARIANTS = ("v1", "v2")
+# v3 を基本に、v1 を 3 本に 1 本混ぜて反応を比べる（2026-12-23 の Omi 氏の判断：妙義山道路の形が印象に残る）
+REEL_VARIANTS = ("v3", "v3", "v1")
 
 
 def reel(data: dict, line: str, channel: str, out: str, variant: str = "v1", bgm: str | None = None,
-         title: str | None = None) -> str:
+         title: str | None = None, points: list[str] | None = None) -> str:
     """v1: 写真 → ルート → スポット → まとめ（15 秒）
     v2: ルートから入る → スポット → まとめ（12 秒。冒頭で地図を見せる）"""
     W, H, FPS = 1080, 1920, 30
     m = _meta(data["road"], title)
     imgs = [(p, im) for p in data["photos"][:4] for im in [photo(p["url"])] if im]
     hero = next((im for p, im in imgs if p["subject"] == "landscape"), imgs[0][1] if imgs else None)
-    if variant == "v2" or hero is None:   # 冒頭に写真の場面が無い版は、写真をすべてスポットに回す
+    if variant in ("v2", "v3") or hero is None:   # 冒頭に写真の場面が無い版は、写真をすべてスポットに回す
         spots = imgs[:3]
     else:
         spots = [x for x in imgs if x[1] is not hero][:3] or imgs[:1]
@@ -574,6 +575,15 @@ def reel(data: dict, line: str, channel: str, out: str, variant: str = "v1", bgm
         stext(fr, (64, 1340), f"{m['km'] * prog:4.1f} km", B(110))
         stext(fr, (70, 1480), f"{m['start']} → {m['end']}", fit_font(f"{m['start']} → {m['end']}", 500, 42, W - 200, 28))
         stext(fr, (W - 40, SAFE_BOTTOM), MAP_CREDIT, M(22), anchor="rs")
+        # v3: 道の魅力を 1〜2 点、名前の下に順に出す
+        if variant == "v3" and points:
+            for k, pt in enumerate(points[:2]):
+                al = _ease((t - a - 0.6 - 0.7 * k) / 0.4)
+                if al <= 0:
+                    continue
+                chip = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+                pill(chip, (64, 330 + k * 96), pt, B(40), hot=(k == 0))
+                fr.alpha_composite(_fade(chip, al))
         return fr
 
     def sc_spots(t, a, b):
@@ -599,7 +609,10 @@ def reel(data: dict, line: str, channel: str, out: str, variant: str = "v1", bgm
         return fr
 
     # 版ごとの構成。写真が無い道は、地図の場面を長くする
-    if variant == "v2" or hero is None:
+    if variant == "v3":
+        # 名前とルート（魅力を重ねる）約 3.6 秒 → スポット 1 件 2 秒 → まとめ 2.6 秒
+        plan = [(sc_map, 3.6 if spots else 5.0)] + ([(sc_spots, 2.0 * len(spots))] if spots else []) + [(sc_end, 2.6)]
+    elif variant == "v2" or hero is None:
         plan = [(sc_map, 4.8)] + ([(sc_spots, 1.4 * len(spots))] if spots else []) + [(sc_end, 3.2)]
     else:
         plan = [(sc_hero, 3.0), (sc_map, 4.6)] + ([(sc_spots, 1.4 * len(spots))] if spots else []) + [(sc_end, 3.2)]

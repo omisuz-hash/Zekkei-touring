@@ -159,6 +159,28 @@ def gemini_lines(api_key: str, model: str, road: dict, month: int, x_chars: int 
     return xl, tl
 
 
+POINTS_SCHEMA = {"type": "object", "properties": {"points": {"type": "array", "items": {"type": "string"}}},
+                 "required": ["points"]}
+
+
+def gemini_points(api_key: str, model: str, road: dict) -> list[str]:
+    """動画のルートの場面に重ねる、道の魅力の短い語句（全角 10 字以内を 2 つ）。失敗したら空"""
+    prompt = ("バイクで走って気持ちのいい道を紹介する短い動画に重ねる、道の魅力の見出しを 2 つ作ってください。\n"
+              "1 つは全角 10 字以内。体言止め。例: 「迫力の岩肌」「妙義山を一望」「海沿いの快走路」。\n"
+              "使ってよい事実は下の要約に書かれていることだけ。誇張（最高、必見など）、絵文字、記号は入れない。\n\n"
+              f"道: {road['name']}（{road.get('prefecture', '')}）\n要約: {road.get('summary', '')}\n")
+    body = {"contents": [{"role": "user", "parts": [{"text": prompt}]}],
+            "generationConfig": {"temperature": 0.4, "maxOutputTokens": 256, "response_mime_type": "application/json",
+                                 "response_schema": POINTS_SCHEMA, "thinkingConfig": {"thinkingLevel": "minimal"}}}
+    try:
+        data = request(f"{GEMINI_API}/models/{model}:generateContent", method="POST", body=body,
+                       headers={"x-goog-api-key": api_key}, retries=2, timeout=60)
+        pts = json.loads("".join(p.get("text", "") for p in data["candidates"][0]["content"]["parts"])).get("points", [])
+    except Exception:
+        return []
+    return [p.strip() for p in pts if p and len(p.strip()) <= 12 and not re.search(r"[#＃@＠!！]|http", p)][:2]
+
+
 def fallback_lines(road: dict) -> tuple[str, str]:
     s = first_sentence(road.get("summary", ""))
     return s, s
@@ -381,7 +403,8 @@ def latest_news(out_dir: str) -> str | None:
 
 # ---------------------------------------------------------------- 画像と動画
 
-def make_media(db, video: dict, road: dict, line: str, now: datetime, log) -> tuple[str, str, str, str]:
+def make_media(db, video: dict, road: dict, line: str, now: datetime, log,
+               points: list[str] | None = None) -> tuple[str, str, str, str]:
     """紹介カードと Reels 用の動画を作る。失敗しても投稿は止めない（文字だけで出す）"""
     try:
         from . import creative
@@ -400,8 +423,8 @@ def make_media(db, video: dict, road: dict, line: str, now: datetime, log) -> tu
         n_reels = db.execute("select count(*) from social_drafts where reel_variant is not null and reel_variant != ''").fetchone()[0]
         variant = creative.REEL_VARIANTS[n_reels % len(creative.REEL_VARIANTS)]   # 版を交互にして反応を比べる
         reel_path = stem + f"_reel_{variant}.mp4"
-        creative.reel(data, line, short_channel(video.get("channel", "")), reel_path, variant=variant)
-        log(f"  画像（{layout}）と動画（{variant}）を作成しました")
+        creative.reel(data, line, short_channel(video.get("channel", "")), reel_path, variant=variant, points=points)
+        log(f"  画像（{layout}）と動画（{variant}）を作成しました" + (f"・魅力: {'／'.join(points)}" if points else ""))
     except Exception as e:
         log(f"  画像・動画の作成に失敗しました（文字だけで投稿します）: {str(e)[:160]}")
         if card_path and not os.path.exists(card_path):
@@ -453,7 +476,8 @@ def run(db_path: str, news_path: str, pe_key: str | None, gemini_key: str | None
             + ("" if gl else "（説明は要約から作成）"))
         pid, ig_pid, layout, variant, card_path, reel_path = "", "", "", "", "", ""
         if media:
-            layout, variant, card_path, reel_path = make_media(db, video, road, xl, now, log)
+            pts = gemini_points(gemini_key, model, road) if gemini_key else []
+            layout, variant, card_path, reel_path = make_media(db, video, road, xl, now, log, pts)
         if dry_run or not pe_key:
             log("  確認のみ（PostEverywhere には登録していません）")
         else:
