@@ -43,10 +43,13 @@ def main():
     send("initialize", {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "zekkei", "version": "1"}})
     send("notifications/initialized", notify=True)
     if sys.argv[1] == "list":
+        only = sys.argv[2] if len(sys.argv) > 2 else None
         for t in send("tools/list")["result"]["tools"]:
-            print(t["name"], "|", json.dumps(t.get("inputSchema", {}).get("properties", {}), ensure_ascii=False)[:300])
+            if only and t["name"] != only:
+                continue
+            print(t["name"], "|", json.dumps(t.get("inputSchema", {}).get("properties", {}), ensure_ascii=False)[:300] if len(sys.argv) < 3 else json.dumps(t.get("inputSchema", {}).get("properties", {}), ensure_ascii=False))
     else:
-        r = send("tools/call", {"name": sys.argv[2], "arguments": json.loads(sys.argv[3])})
+        r = send("tools/call", {"name": sys.argv[2], "arguments": json.loads(open(sys.argv[3][1:], encoding="utf-8").read() if sys.argv[3].startswith("@") else sys.argv[3])})
         for c in r.get("result", {}).get("content", []):
             print(c.get("text", ""))
         if "error" in r:

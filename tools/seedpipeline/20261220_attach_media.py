@@ -72,6 +72,9 @@ def main():
     ap.add_argument("--only", type=int, help="道の ID を 1 つだけ")
     ap.add_argument("--redo", action="store_true", help="済みの道も作り直して差し替える（--only と一緒に使う）")
     ap.add_argument("--title", help="画像と動画に出す道の名前を指定する")
+    ap.add_argument("--reel-only", action="store_true", help="予約済みの Reels の動画だけ作り直して差し替える")
+    ap.add_argument("--variant", choices=["v1", "v2", "v3"], help="--reel-only で使う動画の版（既定は基本形）")
+    ap.add_argument("--from", dest="from_at", help="この時刻（例 2026-12-26T20:00）以降の Reels だけを対象にする")
     args = ap.parse_args()
     key = os.environ.get("PE_API_KEY", "").strip()
     if not key:
@@ -89,7 +92,9 @@ def main():
         if args.only and rid != args.only:
             continue
         st = state.get(str(rid), {})
-        if st.get("done") and not args.redo:
+        if args.from_at and reel_at < args.from_at:
+            continue
+        if st.get("done") and not (args.redo or args.reel_only):
             print(f"済み: {name}")
             continue
         print(f"== {name}（ID {rid}）")
@@ -106,6 +111,29 @@ def main():
 
         data = creative.gather(db, rid)
         stem = os.path.join(HERE, "out", "daily", "media", f"20261220_backfill_{rid}")
+        if args.reel_only:
+            # 予約済みの Reels の動画だけを、指定の版で作り直して差し替える（画像と X・Threads はそのまま）
+            if not st.get("ig"):
+                print("  Reels の予約がありません。飛ばします")
+                continue
+            r = data["road"]
+            gem = os.environ.get("GEMINI_API_KEY", "").strip()
+            pts = social.gemini_points(gem, os.environ.get("GEMINI_MODEL", "gemini-3.6-flash"),
+                                       {"name": r["name"], "prefecture": r.get("prefecture") or "",
+                                        "summary": r.get("summary") or ""}) if gem else []
+            variant = args.variant or creative.REEL_VARIANTS[0]
+            path = stem + f"_reel_{variant}.mp4"
+            creative.reel(data, line, channel, path, variant=variant, title=args.title, points=pts or None)
+            print(f"  動画 {variant}・魅力: {'／'.join(pts) or 'なし'}・写真 {len(data['photos'])} 枚")
+            if args.dry_run:
+                continue
+            vid = social.pe_upload(key, path, "video/mp4")
+            pe_patch(key, st["ig"], {"media_ids": [vid]})
+            st["variant"] = variant
+            state[str(rid)] = st
+            json.dump(state, open(STATE, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+            print(f"  Instagram の Reels の動画を差し替えました: {st['ig']}")
+            continue
         layout = creative.card(data, line, stem + "_card.jpg", title=args.title)
         variant = creative.REEL_VARIANTS[n % len(creative.REEL_VARIANTS)]
         if args.redo and st.get("variant"):

@@ -83,6 +83,23 @@ def M(size):  # 本文
     return font(500, size)
 
 
+def photo_hi(url: str) -> Image.Image | None:
+    """Wikimedia の縮小版（幅 960px）なら、幅 1920px の版を先に試す。取れなければ元の URL"""
+    if "/960px-" in url:
+        im = photo(url.replace("/960px-", "/1920px-"))
+        if im:
+            return im
+    return photo(url)
+
+
+def usable(im: Image.Image | None, w: int, h: int, max_zoom: float = 3.0) -> bool:
+    """画面（w×h）を埋めるのに引き伸ばしすぎる写真は使わない（横長のパノラマや小さい写真が粗く見えるため）"""
+    if im is None:
+        return False
+    iw, ih = im.size
+    return iw / ih <= 2.0 and max(w / iw, h / ih) <= max_zoom
+
+
 def photo(url: str) -> Image.Image | None:
     os.makedirs(os.path.join(CACHE, "photos"), exist_ok=True)
     fn = os.path.join(CACHE, "photos", re.sub(r"[^A-Za-z0-9._-]", "_", url[-120:]))
@@ -392,8 +409,8 @@ def card(data: dict, line: str, out: str, layout: str | None = None, title: str 
     W, H, PH = 1080, 1350, 230   # PH: 下のロゴ帯の高さ
     imgs = []
     for p in data["photos"]:
-        im = photo(p["url"])
-        if im:
+        im = photo_hi(p["url"])
+        if usable(im, W, H - PH):
             imgs.append((p, im))
     if layout == "A" and len(imgs) < 1:
         layout = "B"
@@ -505,7 +522,7 @@ def reel(data: dict, line: str, channel: str, out: str, variant: str = "v1", bgm
     v2: ルートから入る → スポット → まとめ（12 秒。冒頭で地図を見せる）"""
     W, H, FPS = 1080, 1920, 30
     m = _meta(data["road"], title)
-    imgs = [(p, im) for p in data["photos"][:4] for im in [photo(p["url"])] if im]
+    imgs = [(p, im) for p in data["photos"][:8] for im in [photo_hi(p["url"])] if usable(im, W, H)][:4]
     hero = next((im for p, im in imgs if p["subject"] == "landscape"), imgs[0][1] if imgs else None)
     if variant in ("v2", "v3") or hero is None:   # 冒頭に写真の場面が無い版は、写真をすべてスポットに回す
         spots = imgs[:3]
@@ -565,7 +582,7 @@ def reel(data: dict, line: str, channel: str, out: str, variant: str = "v1", bgm
         sx, sy = W / vw, H / vh
         pts = [((px - x0) * sx, (py - y0) * sy) for px, py in ptsbig]
         prog = _ease((t - a - 0.4) / max(1.5, (b - a) - 1.2))
-        fr.alpha_composite(gradient(W, 420, 190, 0), (0, 0))
+        fr.alpha_composite(gradient(W, 640 if (variant == "v3" and points) else 420, 200, 0), (0, 0))
         fr.alpha_composite(gradient(W, 560, 0, 210), (0, H - 560))
         if prog > 0:
             route(fr, pts, width=14, progress=prog)
@@ -577,14 +594,17 @@ def reel(data: dict, line: str, channel: str, out: str, variant: str = "v1", bgm
         stext(fr, (64, 1340), f"{m['km'] * prog:4.1f} km", B(110))
         stext(fr, (70, 1480), f"{m['start']} → {m['end']}", fit_font(f"{m['start']} → {m['end']}", 500, 42, W - 200, 28))
         stext(fr, (W - 40, SAFE_BOTTOM), MAP_CREDIT, M(22), anchor="rs")
-        # v3: 道の魅力を 1〜2 点、名前の下に順に出す
+        # v3: 道の魅力を 1〜2 点、名前の下に大きな文字で左からスライドインさせる（2026-12-26 Omi 氏の指摘：枠の中では目立たない）
         if variant == "v3" and points:
             for k, pt in enumerate(points[:2]):
-                al = _ease((t - a - 0.6 - 0.7 * k) / 0.4)
+                al = _ease((t - a - 0.5 - 0.6 * k) / 0.5)
                 if al <= 0:
                     continue
                 chip = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-                pill(chip, (64, 330 + k * 96), pt, B(40), hot=(k == 0))
+                y, x = 340 + k * 128, 64 - int(140 * (1 - al))
+                f = fit_font(pt, 800, 100, W - 200, 60)
+                ImageDraw.Draw(chip).rounded_rectangle((x, y + 8, x + 14, y + 104), radius=7, fill=ORANGE + (255,))
+                stext(chip, (x + 36, y), pt, f, fill=(255, 214, 140) if k == 0 else WHITE, blur=8, alpha=210)
                 fr.alpha_composite(_fade(chip, al))
         return fr
 
