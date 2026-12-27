@@ -117,6 +117,27 @@ def cmd_selftest():
     from seedpipeline.store import Store
     line = decode_polyline("_p~iF~ps|U_ulLnnqC_mqNvxq`@")
     assert len(line) == 3 and abs(line[0][1] - 38.5) < 1e-6, line
+    # 地点が見つからず県の中心点が返ったときは、始点・終点に使わない
+    from seedpipeline.geo import build_geometry, is_prefecture_only, GeoError
+    for addr in ("日本、大分県", "日本、北海道", "大分県, 日本"):
+        assert is_prefecture_only(addr), addr
+    for addr in ("", "日本、大分県由布市", "日本、〒869-2612 熊本県阿蘇市一の宮町宮地", "日本、京都府京都市"):
+        assert not is_prefecture_only(addr), addr
+
+    class _FakeGeo:
+        last_address = ""
+        def geocode(self, label, prefecture, municipality=""):
+            self.last_address = "日本、大分県" if label == "阿蘇市一の宮" else "日本、大分県由布市"
+            return (131.36, 33.15, "大分県") if label == "阿蘇市一の宮" else (131.29, 33.25, "大分県")
+        def route(self, points):
+            return [points[0], points[-1]]
+    fake = {"name": "試験", "prefecture": "大分県", "start_label": "水分峠", "end_label": "阿蘇市一の宮"}
+    try:
+        build_geometry(_FakeGeo(), fake)
+        raise AssertionError("県の中心点を終点に採用しています")
+    except GeoError:
+        pass
+    assert build_geometry(_FakeGeo(), {**fake, "end_label": "由布市役所", "start_point": "[131.2, 33.2]"})["coords"]
     assert normalize_name("国道 411 号線 大菩薩ライン") == normalize_name("国道411号大菩薩ライン")
     assert road_key({"name": "ビーナスライン（白樺湖〜美ヶ原）", "prefecture": "長野県"}) == road_key({"name": "ビーナスライン", "prefecture": "長野県"})
     assert road_key({"name": "国道152号", "road_number": "国道152号", "prefecture": "長野県"}) == "num:国道152号:長野"

@@ -348,6 +348,13 @@ def _pref_core(p: str) -> str:
     return p.replace("北海道", "北海") if p == "北海道" else p
 
 
+def is_prefecture_only(address: str) -> bool:
+    """住所が都道府県名だけか。地図 API は地点が見つからないと県の中心点を返すことがあり
+    （例: 「大分県 阿蘇市一の宮」→「日本、大分県」）、それを地点として使うと道が別の場所へ飛ぶ"""
+    parts = [x for x in re.split(r"[、,\s]+", address or "") if x and x != "日本"]
+    return len(parts) == 1 and bool(re.fullmatch(r"北海道|東京都|京都府|大阪府|[^都道府県市区町村]{2,3}県", parts[0]))
+
+
 # 始点に戻ってくる道を示す語。地点名が同じ場合と合わせて、周回・往復の判断に使う
 LOOP_WORDS = ("周遊", "周回", "環状", "一周", "外周", "ぐるり", "循環")
 
@@ -386,6 +393,8 @@ def build_geometry(geo, road: dict) -> dict:
                 continue
             lng, lat, got_pref = r
             addr = getattr(geo, "last_address", "") or ""
+            if is_prefecture_only(addr):
+                continue
             pref_ok = not prefs or not got_pref or _pref_core(got_pref) in [_pref_core(p) for p in prefs]
             # 都道府県が違っても、指定した市区町村が住所に含まれていれば採用（県境をまたぐ道の対策）
             muni_ok = bool(municipality) and municipality in addr
