@@ -459,6 +459,15 @@ class Store:
                             (json.dumps(end) if end else None, road_id))
         self.db.commit()
 
+    def save_redraw(self, road_id: int, start: list | None, end: list | None, g: dict):
+        """引き直した形状と留めた座標をまとめて保存し、スポットと沿線の名所を取り直しの対象に戻す"""
+        self.db.execute("""update roads set start_point=coalesce(?, start_point), end_point=coalesce(?, end_point),
+            geom=?, length_m=?, curviness=?, geo_status='ok', geo_error=null,
+            spots_status='pending', wiki_status='pending', updated_at=datetime('now') where id=?""",
+                        (json.dumps(start) if start else None, json.dumps(end) if end else None,
+                         json.dumps(g["coords"]), g["length_m"], g["curviness"], road_id))
+        self.db.commit()
+
     def mark_repair_attempted(self, road_id: int):
         self.db.execute("update roads set repair_attempts=coalesce(repair_attempts,0)+1 where id=?", (road_id,))
         self.db.commit()

@@ -233,7 +233,11 @@ class GoogleGeo:
         data = request("https://maps.googleapis.com/maps/api/geocode/json",
                        params={"address": q, "region": "jp", "language": "ja", "components": "country:JP", "key": self.key})
         self.calls += 1
-        if data.get("status") != "OK":
+        status = data.get("status")
+        # キーの拒否や利用枠切れを「地点なし」として控えに残すと、直った後も見つからないままになる
+        if status in ("REQUEST_DENIED", "OVER_QUERY_LIMIT", "OVER_DAILY_LIMIT", "UNKNOWN_ERROR"):
+            raise HTTPError({"REQUEST_DENIED": 403, "UNKNOWN_ERROR": 500}.get(status, 429), f"{status} {data.get('error_message', '')}")
+        if status != "OK":
             return None
         res = data["results"][0]
         loc = res["geometry"]["location"]
