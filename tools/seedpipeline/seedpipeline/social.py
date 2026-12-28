@@ -85,10 +85,17 @@ def first_sentence(text: str) -> str:
 
 # ---------------------------------------------------------------- 候補選び
 
-def pick(news: dict, posted: set[str], drafted: set[int], max_n: int = MAX_PER_RUN) -> list[tuple[dict, dict]]:
-    """紹介する（動画, 道）の組を、絶景度の高い順に最大 max_n 件"""
+def pick(news: dict, posted: set[str], drafted: set[int], max_n: int = MAX_PER_RUN,
+         reserved: dict | None = None) -> list[tuple[dict, dict]]:
+    """紹介する（動画, 道）の組を、絶景度の高い順に最大 max_n 件。
+    reserved: 同じ日の 20:00 の主投稿（Muse 案）が使う道と都道府県。重ねない（2026-12-28 の指示書）"""
+    reserved = reserved or {}
+    r_ids, r_prefs = set(reserved.get("roads", [])), set(reserved.get("prefs", []))
+
     def already(road) -> bool:
-        if road["id"] in drafted:
+        if road["id"] in drafted or road["id"] in r_ids:
+            return True
+        if r_prefs and any(p and p in (road.get("prefecture") or "") for p in r_prefs):
             return True
         c = core_name(road["name"])
         return any(p and (p in c or c in p) for p in posted if len(p) >= 3)
@@ -244,6 +251,18 @@ def compose(video: dict, road: dict, x_line: str, th_line: str) -> tuple[str, st
     if len(tt) > THREADS_LIMIT:
         tt = tt.replace(th_line + "\n", "", 1)
     return xt, tt
+
+
+MUSE_RESERVED = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "out", "muse", "reserved.json")
+
+
+def muse_reserved(when: datetime) -> dict:
+    """その日の 20:00 の主投稿（Muse 案）が使う道と都道府県（out/muse/reserved.json）"""
+    try:
+        with open(MUSE_RESERVED, encoding="utf-8") as f:
+            return json.load(f).get(when.astimezone(JST).strftime("%Y-%m-%d"), {})
+    except (OSError, ValueError):
+        return {}
 
 
 def post_time(now: datetime, index: int) -> datetime:
@@ -455,7 +474,7 @@ def run(db_path: str, news_path: str, pe_key: str | None, gemini_key: str | None
     if posted is None:
         log("PostEverywhere の投稿一覧を確認できませんでした。手元の記録だけで重複を確かめます。")
         posted = set()
-    picks = pick(news, posted, drafted_roads(db), max_n)
+    picks = pick(news, posted, drafted_roads(db), max_n, reserved=muse_reserved(post_time(now, 0)))
     if not picks:
         log("紹介する道はありません（基準に合う新着が無い、または紹介済み）。")
         return 0

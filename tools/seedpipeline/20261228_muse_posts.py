@@ -10,6 +10,7 @@
 """
 import os
 import sqlite3
+import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -151,9 +152,227 @@ def make_1229(db):
     print("\n".join(sorted(os.listdir(out))))
 
 
+# ---------------------------------------------------------------- 14 日分（20261228_muse_plan.py）
+
+def spot_photo(db, name, w=W, h=H):
+    """スポット名から、使える写真（Commons・審査 4 点以上）を探す。道を問わない"""
+    for u, cr in db.execute("select s.photo_url, s.photo_credit from spots s join photo_reviews pr on pr.photo_url = s.photo_url "
+                            "where s.name = ? and s.photo_source = 'commons' and pr.score >= 4 order by pr.score desc", (name,)):
+        im = C.photo_hi(u)
+        if C.usable(im, w, h):
+            return {"name": name, "url": u, "credit": cr or ""}, im
+    raise SystemExit(f"{name}: 使える写真がありません")
+
+
+def short_pref(p):
+    return (p or "").replace("県", "").replace("府", "").replace("東京都", "東京")
+
+
+def make_carousel(db, date, spec):
+    out = os.path.join(OUT, date)
+    os.makedirs(out, exist_ok=True)
+    items = [road_photo(db, rid, pref) + (feat, short) for rid, pref, feat, short in spec["roads"]]
+    r0, p0, im0 = items[spec.get("cover_index", 1) - 1][:3]
+    cover(im0, p0, spec["cover"], spec["cover_sub"], os.path.join(out, f"{date}_ig_01_cover.jpg"))
+    for k, (r, p, im, feat, short) in enumerate(items, 1):
+        road_slide(k, len(items), r, p, im, feat, os.path.join(out, f"{date}_ig_{k + 1:02d}_{r['id']}.jpg"))
+    cta_slide(items[0][2], spec["save"], [f"{C.display_name(r['name'])}（{short}）" for r, p, im, feat, short in items],
+              spec["note"], os.path.join(out, f"{date}_ig_{len(items) + 2:02d}_save.jpg"))
+    threads_image([(r, p, im, short) for r, p, im, feat, short in items], spec["th_title"], spec["th_sub"],
+                  os.path.join(out, f"{date}_threads.jpg"))
+    credits = "、".join(dict.fromkeys(C._short_credit(p["credit"]) for r, p, im, feat, short in items))
+    return [r for r, *_ in items], credits
+
+
+RW, RH, FPS = 1080, 1920, 30
+SAFE = RH - 330
+
+
+def make_reel(db, date, spec):
+    """Muse 案のリール（約 16 秒）: 実景＋結論 → 道名・区間・距離 → 地図 → 評価と注意 → 質問"""
+    out = os.path.join(OUT, date)
+    os.makedirs(out, exist_ok=True)
+    d = C.gather(db, spec["road"])
+    r = d["road"]
+    p1, im1 = spot_photo(db, spec["hook"], RW, RH)
+    p2, im2 = spot_photo(db, spec["second"], RW, RH) if spec.get("second") else (p1, im1)
+    name = C.display_name(r["name"])
+    km = (r["length_m"] or 0) / 1000
+    S = lambda t, dl=0.0, du=0.45: C._ease((t - dl) / du)
+
+    def lines(fr, t, ls, y, size, col=C.WHITE, dl=0.2, step=0.2, x0=64, mn=48):
+        # 複数行は同じ大きさにそろえる（一番長い行が幅に収まる大きさ）
+        size = min(C.fit_font(ln, 900, size, RW - 150, mn).size for ln in ls)
+        f = C.font(900, size)
+        for i, ln in enumerate(ls):
+            a = S(t, dl + i * step)
+            if a <= 0:
+                continue
+            lay = Image.new("RGBA", (RW, RH), (0, 0, 0, 0))
+            C.stext(lay, (x0 - int(150 * (1 - a)), y + i * int(size * 1.24)), ln, f, fill=col, blur=9, alpha=225)
+            fr.alpha_composite(C._fade(lay, a))
+
+    def pc(fr, p):
+        C.stext(fr, (RW - 36, SAFE), "写真: " + C._short_credit(p["credit"]) + " / Wikimedia Commons", C.M(22),
+                anchor="rs", blur=4, alpha=200)
+
+    def sc_hook(t, a, b):
+        lt = t - a
+        fr = C._kb(im1, lt / (b - a + 0.5), RW, RH, 1.0, 1.10, 0.45, 0.55).convert("RGBA")
+        fr.alpha_composite(C.gradient(RW, 1100, 0, 225), (0, RH - 1100))
+        C.badge(fr)
+        lines(fr, lt, spec["telop"], 1000, 116, dl=0.05, step=0.18)
+        pc(fr, p1)
+        return fr
+
+    def sc_name(t, a, b):
+        lt = t - a
+        fr = C._kb(im2, lt / (b - a + 0.5), RW, RH, 1.06, 1.12, 0.55, 0.45).convert("RGBA")
+        fr.alpha_composite(C.gradient(RW, 1000, 0, 230), (0, RH - 1000))
+        C.badge(fr)
+        if S(lt, 0.05) > 0:
+            chip = Image.new("RGBA", (RW, RH), (0, 0, 0, 0))
+            C.pill(chip, (64, 960), r["prefecture"] or "", C.B(40), hot=True)
+            fr.alpha_composite(C._fade(chip, S(lt, 0.05)))
+        lines(fr, lt, [name], 1040, 104, dl=0.15)
+        sec = f"{r['start_label']} 〜 {r['end_label']}"
+        lines(fr, lt, [sec], 1200, 50, col=CREAM, dl=0.45, mn=26)
+        lines(fr, lt, [f"{km:.1f} km"], 1290, 96, dl=0.7)
+        pc(fr, p2)
+        return fr
+
+    MZ = 1.08
+    mbig, proj = C.render_map(d["coords"], int(RW * MZ), int(RH * MZ), pad=0.12, fit=(0.92, 0.5), center=(0.5, 0.46))
+    ptsbig = [proj(*c) for c in d["coords"]]
+
+    def sc_map(t, a, b):
+        lt = (t - a) / (b - a + 0.4)
+        z = 1.0 + 0.06 * lt
+        vw, vh = mbig.width / (MZ * z), mbig.height / (MZ * z)
+        x0, y0 = (mbig.width - vw) / 2, (mbig.height - vh) / 2
+        fr = mbig.crop((int(x0), int(y0), int(x0 + vw), int(y0 + vh))).resize((RW, RH), Image.BICUBIC).convert("RGBA")
+        sx, sy = RW / vw, RH / vh
+        pts = [((px - x0) * sx, (py - y0) * sy) for px, py in ptsbig]
+        prog = C._ease((t - a - 0.3) / max(1.5, (b - a) - 1.0))
+        fr.alpha_composite(C.gradient(RW, 420, 200, 0), (0, 0))
+        fr.alpha_composite(C.gradient(RW, 560, 0, 210), (0, RH - 560))
+        if prog > 0:
+            C.route(fr, pts, width=14, progress=prog)
+        C.marker(fr, pts[0], r["start_label"], C.B(40), RW)
+        if prog >= 0.999:
+            C.marker(fr, pts[-1], r["end_label"], C.B(40), RW)
+        C.badge(fr)
+        C.stext(fr, (64, 230), name, C.fit_font(name, 800, 72, RW - 200))
+        C.stext(fr, (64, 1340), f"{km * prog:4.1f} km", C.B(110))
+        C.stext(fr, (RW - 40, SAFE), C.MAP_CREDIT, C.M(22), anchor="rs")
+        return fr
+
+    bg = Image.blend(C.cover(im1, RW, RH).filter(ImageFilter.GaussianBlur(26)), Image.new("RGB", (RW, RH), C.NAVY), 0.6).convert("RGBA")
+
+    def sc_score(t, a, b):
+        lt = t - a
+        fr = bg.copy()
+        C.badge(fr)
+        lines(fr, lt, [name], 300, 84, dl=0.0)
+        y = 520
+        for k, (lab, val, hot) in enumerate((("絶景度", f"{r['scenery_hint']:.1f}", True), ("ワインディング", f"{r['winding_hint']:.1f}", False))):
+            al = S(lt, 0.2 + 0.2 * k)
+            if al <= 0:
+                continue
+            lay = Image.new("RGBA", (RW, RH), (0, 0, 0, 0))
+            dd = ImageDraw.Draw(lay)
+            xo = -int(150 * (1 - al))
+            dd.rounded_rectangle((64 + xo, y, RW - 64 + xo, y + 170), radius=32, fill=(C.ORANGE + (245,)) if hot else (255, 255, 255, 40))
+            dd.text((110 + xo, y + 85), lab, font=C.M(52), fill=C.WHITE, anchor="lm")
+            dd.text((RW - 110 + xo, y + 85), val, font=C.B(96), fill=C.WHITE, anchor="rm")
+            fr.alpha_composite(C._fade(lay, al))
+            y += 200
+        note = spec.get("caution")
+        if note:
+            lines(fr, lt, ["注意: " + note], 980, 52, col=CREAM, dl=0.7, mn=30)
+        return fr
+
+    def sc_q(t, a, b):
+        lt = t - a
+        fr = bg.copy()
+        lines(fr, lt, spec["question"], 560, 112, dl=0.05, step=0.2)
+        if S(lt, 0.5) > 0:
+            lay = Image.new("RGBA", (RW, RH), (0, 0, 0, 0))
+            lay.alpha_composite(C.brand_panel(RW - 128, 230, radius=36), (64, 1150))
+            fr.alpha_composite(C._fade(lay, S(lt, 0.5)))
+        return fr
+
+    plan = [(sc_hook, 2.6), (sc_name, 3.4), (sc_map, 5.2), (sc_score, 3.0), (sc_q, 2.6)]
+    scenes, t0 = [], 0.0
+    for fn, du in plan:
+        scenes.append((t0, t0 + du, fn))
+        t0 += du
+    path = os.path.join(out, f"{date}_reel.mp4")
+    tmp = path + ".tmp.mp4"
+    ff = subprocess.Popen(["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{RW}x{RH}",
+                           "-r", str(FPS), "-i", "-", "-c:v", "libx264", "-preset", "medium", "-crf", "20",
+                           "-pix_fmt", "yuv420p", tmp], stdin=subprocess.PIPE)
+    XF = 0.35
+    for k in range(int(t0 * FPS)):
+        t = k / FPS
+        ci = next(i for i, (a, b, _) in enumerate(scenes) if a <= t < b or i == len(scenes) - 1)
+        a, b, fn = scenes[ci]
+        fr = fn(t, a, b)
+        if ci > 0 and t < a + XF:
+            pa, pb, pfn = scenes[ci - 1]
+            fr = Image.blend(pfn(t, pa, pb), fr, C._ease((t - a) / XF))
+        ff.stdin.write(fr.convert("RGB").tobytes())
+    ff.stdin.close()
+    ff.wait()
+    bgm = os.path.join(C.CACHE, "bgm", "default.m4a")
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", tmp, "-i", bgm, "-filter_complex",
+                    f"[1:a]atrim=0:{t0},afade=t=in:st=0:d=0.3,afade=t=out:st={t0 - 1.5}:d=1.5,volume=0.8[a]",
+                    "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-shortest",
+                    "-movflags", "+faststart", path], check=True)
+    os.remove(tmp)
+    credits = "、".join(dict.fromkeys(C._short_credit(p["credit"]) for p in (p1, p2)))
+    return [r], credits
+
+
+def build_all(db, only=None):
+    import json
+    from importlib import import_module
+    plan = import_module("20261228_muse_plan").PLAN
+    reserved = {}
+    for date, spec in plan.items():
+        day = f"{date[:4]}-{date[4:6]}-{date[6:]}"
+        if spec.get("done"):
+            continue
+        if only and date != only:
+            continue
+        print(f"== {date} {spec['type']}")
+        if spec["type"] == "carousel":
+            roads, credits = make_carousel(db, date, spec)
+        elif spec["type"] == "reel":
+            roads, credits = make_reel(db, date, spec)
+        else:
+            roads, credits = [], ""
+        prefs = sorted({short_pref(r["prefecture"]) for r in roads} | set(spec.get("prefs", [])))
+        reserved[day] = {"roads": [r["id"] for r in roads], "prefs": prefs}
+        out = os.path.join(OUT, date)
+        os.makedirs(out, exist_ok=True)
+        cr = f"\n\n写真: Wikimedia Commons（{credits}）" if credits else ""
+        with open(os.path.join(out, f"{date}_本文.md"), "w", encoding="utf-8") as f:
+            f.write(f"# {date} 20:00 Muse 案（狙い: {spec['aim']}）\n\n## Instagram\n\n{spec['ig']}{cr}\n\n## Threads\n\n{spec['th']}{cr}\n")
+        print("  ", prefs, sorted(os.listdir(out)))
+    rp = os.path.join(OUT, "reserved.json")
+    old = json.load(open(rp, encoding="utf-8")) if os.path.exists(rp) else {}
+    old.update(reserved)
+    old.setdefault("2026-12-29", {"roads": [217, 63, 637, 1284, 68], "prefs": ["千葉", "山口", "広島", "熊本", "鹿児島"]})
+    json.dump(old, open(rp, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+
+
 def main():
     db = sqlite3.connect(os.path.join(HERE, "out", "seedpipeline.sqlite"))
-    {"1229": make_1229}[sys.argv[1]](db)
+    if sys.argv[1] == "1229":
+        make_1229(db)
+    else:   # all または日付（例 20261230）
+        build_all(db, None if sys.argv[1] == "all" else sys.argv[1])
 
 
 if __name__ == "__main__":
