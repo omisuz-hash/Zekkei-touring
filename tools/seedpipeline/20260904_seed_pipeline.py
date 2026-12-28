@@ -59,6 +59,22 @@ def cmd_export(p: Pipeline, out_dir: str, min_conf: float, min_scenery: float = 
     log(f"レポート → {rep}")
 
 
+def cmd_redraw(p: Pipeline, args) -> int:
+    """始点・終点が県の中心点に飛んだ道を引き直す。--apply が無ければ対象を並べるだけ（費用なし）"""
+    from seedpipeline.redraw import redraw, report
+    res = redraw(p, args.apply, args.limit, log)
+    if not args.apply:
+        print(f"対象 {len(res['targets'])} 本（引き直すときは --apply）")
+        for r, bad in res["targets"]:
+            print(f"  [{r['id']}] {r['name']}（{r['prefecture']}・言及 {r['mentions']}） {'/'.join(r[b + '_label'] for b in bad)}")
+        return 0
+    path = os.path.join("out", f"{date.today():%Y%m%d}_redraw_report.md")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(report(res, date.today().isoformat()))
+    log(f"引き直し {len(res['fixed'])} 本 / 据え置き {len(res['left'])} 本 → {path}")
+    return 1 if res.get("aborted") else 0
+
+
 def cmd_check(cfg: Config) -> bool:
     """4 つのキーを最小限の呼び出しで検証する（YouTube 1 ユニット、他は各 1 回）"""
     from seedpipeline.youtube import YouTube
@@ -110,6 +126,53 @@ def cmd_check(cfg: Config) -> bool:
     return ok
 
 
+def _selftest_redraw():
+    """県の中心点に飛んだ端だけを直し、確かめられない道は元の形のまま残すこと"""
+    from types import SimpleNamespace
+    from seedpipeline.geo import CachedGeo
+    from seedpipeline.redraw import redraw, report, NEIGHBORS
+    from seedpipeline.store import Store
+    assert len(NEIGHBORS) == 47
+    for a, ns in NEIGHBORS.items():
+        assert all(a in NEIGHBORS[n].split() for n in ns.split()), a
+
+    class GoogleGeo:  # 控えの鍵に型の名前を使うため、本物と同じ名前にする
+        calls = 0
+        last_address = ""
+        def geocode(self, label, prefecture, municipality=""):
+            self.calls += 1
+            table = {("大分県", "水分峠"): (131.29, 33.25, "大分県", "日本、大分県由布市湯布院町"),
+                     ("熊本県", "一の宮"): (131.12, 32.94, "熊本県", "日本、熊本県阿蘇市一の宮町"),
+                     ("", "遠い峠"): (130.70, 31.90, "熊本県", "日本、熊本県人吉市"),
+                     ("", "同名の町"): (131.0, 32.9, "熊本県", "日本、熊本県菊池市")}
+            r = table.get((prefecture, label)) or ((131.358, 33.154, "大分県", "日本、大分県") if prefecture == "大分県" else None)
+            self.last_address = r[3] if r else ""
+            return r[:3] if r else None
+        def route(self, points):
+            return [points[0], ((points[0][0] + points[-1][0]) / 2, (points[0][1] + points[-1][1]) / 2), points[-1]]
+    st = Store(":memory:")
+    geo = CachedGeo(GoogleGeo(), st)
+    old = [[131.29, 33.25], [131.358, 33.154]]
+    ids = {}
+    for name, end in (("直る道", "一の宮"), ("遠すぎる道", "遠い峠"), ("別の町に当たる道", "同名の町"), ("正しい道", "水分峠")):
+        ids[name] = st.upsert_road(name, {"name": name, "prefecture": "大分県", "start_label": "水分峠", "end_label": end,
+                                          "approx_length_km": 40, "confidence": 0.9}, "v" + name)
+        st.save_geo(ids[name], old, 12000, 0.1, None)
+        geo.geocode("水分峠", "大分県"); geo.geocode(end, "大分県")
+    pipe = SimpleNamespace(store=st, geo=geo)
+    geo.calls = 0
+    res = redraw(pipe, log=lambda *_: None)
+    assert {r["name"] for r, _ in res["targets"]} == {"直る道", "遠すぎる道", "別の町に当たる道"} and geo.calls == 0
+    res = redraw(pipe, apply=True, log=lambda *_: None)
+    assert [r["name"] for r, *_ in res["fixed"]] == ["直る道"], res["left"]
+    r = st.road(ids["直る道"])
+    assert json.loads(r["end_point"]) == [131.12, 32.94] and r["start_point"] is None and r["spots_status"] == "pending"
+    for name in ("遠すぎる道", "別の町に当たる道", "正しい道"):
+        assert json.loads(st.road(ids[name])["geom"]) == old, name
+    assert len(redraw(pipe)["targets"]) == 2  # 直した道は次から対象にならない
+    assert "直る道" in report(res, "2026-12-28")
+
+
 def cmd_selftest():
     import math
     from seedpipeline.geo import decode_polyline, simplify, length_m, curviness, ewkt, line_overlap, one_way_of_out_and_back
@@ -117,6 +180,27 @@ def cmd_selftest():
     from seedpipeline.store import Store
     line = decode_polyline("_p~iF~ps|U_ulLnnqC_mqNvxq`@")
     assert len(line) == 3 and abs(line[0][1] - 38.5) < 1e-6, line
+    # 地点が見つからず県の中心点が返ったときは、始点・終点に使わない
+    from seedpipeline.geo import build_geometry, is_prefecture_only, GeoError
+    for addr in ("日本、大分県", "日本、北海道", "大分県, 日本"):
+        assert is_prefecture_only(addr), addr
+    for addr in ("", "日本、大分県由布市", "日本、〒869-2612 熊本県阿蘇市一の宮町宮地", "日本、京都府京都市"):
+        assert not is_prefecture_only(addr), addr
+
+    class _FakeGeo:
+        last_address = ""
+        def geocode(self, label, prefecture, municipality=""):
+            self.last_address = "日本、大分県" if label == "阿蘇市一の宮" else "日本、大分県由布市"
+            return (131.36, 33.15, "大分県") if label == "阿蘇市一の宮" else (131.29, 33.25, "大分県")
+        def route(self, points):
+            return [points[0], points[-1]]
+    fake = {"name": "試験", "prefecture": "大分県", "start_label": "水分峠", "end_label": "阿蘇市一の宮"}
+    try:
+        build_geometry(_FakeGeo(), fake)
+        raise AssertionError("県の中心点を終点に採用しています")
+    except GeoError:
+        pass
+    assert build_geometry(_FakeGeo(), {**fake, "end_label": "由布市役所", "start_point": "[131.2, 33.2]"})["coords"]
     assert normalize_name("国道 411 号線 大菩薩ライン") == normalize_name("国道411号大菩薩ライン")
     assert road_key({"name": "ビーナスライン（白樺湖〜美ヶ原）", "prefecture": "長野県"}) == road_key({"name": "ビーナスライン", "prefecture": "長野県"})
     assert road_key({"name": "国道152号", "road_number": "国道152号", "prefecture": "長野県"}) == "num:国道152号:長野"
@@ -174,6 +258,7 @@ def cmd_selftest():
     assert export_sql(st, tmp) == 1
     assert "insert into public.zekkei_roads" in open(tmp, encoding="utf-8").read()
     os.remove(tmp)
+    _selftest_redraw()
     print("selftest ok")
 
 
@@ -383,6 +468,8 @@ def main():
     wt.add_argument("--channels", default="20261210_watch_channels.tsv")
     wt.add_argument("--days", type=int, default=3, help="何日前までの投稿を新着とみなすか")
     wt.add_argument("--dry-run", action="store_true", help="新着の確認だけ行い、取り込まない（費用なし）")
+    rd = sub.add_parser("redraw", help="始点・終点が県の中心点に飛んだ道を引き直す（--apply が無ければ対象を並べるだけ）")
+    rd.add_argument("--apply", action="store_true"); rd.add_argument("--limit", type=int)
     args = ap.parse_args()
 
     if args.cmd == "selftest":
@@ -448,6 +535,8 @@ def main():
         return cmd_contributors(p, args)
     elif args.cmd == "fix-road":
         return cmd_fix_road(p, args)
+    elif args.cmd == "redraw":
+        return sys.exit(cmd_redraw(p, args))
     elif args.cmd == "reset-roads":
         log(f"{p.reset_roads()} 本の道を消し、動画を抽出前に戻しました")
     elif args.cmd == "retry-failed":

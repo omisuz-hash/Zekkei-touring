@@ -233,7 +233,11 @@ class GoogleGeo:
         data = request("https://maps.googleapis.com/maps/api/geocode/json",
                        params={"address": q, "region": "jp", "language": "ja", "components": "country:JP", "key": self.key})
         self.calls += 1
-        if data.get("status") != "OK":
+        status = data.get("status")
+        # キーの拒否や利用枠切れを「地点なし」として控えに残すと、直った後も見つからないままになる
+        if status in ("REQUEST_DENIED", "OVER_QUERY_LIMIT", "OVER_DAILY_LIMIT", "UNKNOWN_ERROR"):
+            raise HTTPError({"REQUEST_DENIED": 403, "UNKNOWN_ERROR": 500}.get(status, 429), f"{status} {data.get('error_message', '')}")
+        if status != "OK":
             return None
         res = data["results"][0]
         loc = res["geometry"]["location"]
@@ -414,6 +418,13 @@ PREF_ADJ = {_pref_core(_full_pref(k)): [_pref_core(_full_pref(x)) for x in v.spl
             for k, v in (ln.split(":") for ln in _ADJ.splitlines())}
 
 
+def is_prefecture_only(address: str) -> bool:
+    """住所が都道府県名だけか。地図 API は地点が見つからないと県の中心点を返すことがあり
+    （例: 「大分県 阿蘇市一の宮」→「日本、大分県」）、それを地点として使うと道が別の場所へ飛ぶ"""
+    parts = [x for x in re.split(r"[、,\s]+", address or "") if x and x != "日本"]
+    return len(parts) == 1 and bool(re.fullmatch(r"北海道|東京都|京都府|大阪府|[^都道府県市区町村]{2,3}県", parts[0]))
+
+
 # 始点に戻ってくる道を示す語。地点名が同じ場合と合わせて、周回・往復の判断に使う
 LOOP_WORDS = ("周遊", "周回", "環状", "一周", "外周", "ぐるり", "循環")
 
@@ -461,7 +472,7 @@ def build_geometry(geo, road: dict) -> dict:
             lng, lat, got_pref = r
             addr = getattr(geo, "last_address", "") or ""
             # 県や国の中心しか返ってこなかった結果は、地名が見つかっていないので使わない
-            if coarse_address(addr):
+            if coarse_address(addr) or is_prefecture_only(addr):
                 continue
             ok_set = near if allow_near else cores
             pref_ok = not prefs or not got_pref or _pref_core(got_pref) in ok_set
