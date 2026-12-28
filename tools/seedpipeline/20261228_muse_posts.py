@@ -33,6 +33,9 @@ def road_photo(db, rid, prefer=None):
         im = C.photo_hi(p["url"])
         if C.usable(im, W, H):
             return d["road"], p, im
+    if prefer:   # 道の近くの別のスポットの写真（例: ターンパイク箱根に芦ノ湖）
+        p, im = spot_photo(db, prefer)
+        return d["road"], p, im
     raise SystemExit(f"{rid}: 使える写真がありません")
 
 
