@@ -52,6 +52,8 @@ def create(key, account, content, media_ids, when, platform, reel=False):
             "platform_content": {platform: {"content": content}}}
     if reel:
         body["platform_content"][platform]["contentType"] = "Reels"
+    if platform == "threads":   # 2026-12-30 に Chat 側で全件に付けたトピック。新しく作る投稿にもそろえる
+        body["platform_content"]["threads"]["settings"] = {"topicTag": "ツーリング"}
     r = social.pe_post(key, "/posts", body)
     return (r.get("data") or {}).get("id") or r.get("id")
 
