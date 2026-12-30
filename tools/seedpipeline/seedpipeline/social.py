@@ -58,6 +58,11 @@ def short_pref(pref: str) -> str:
     return re.sub(r"[都府県]$", "", pref)
 
 
+def pref_set(pref: str) -> set[str]:
+    """「群馬県・長野県」のような表記を、短い県名の集合にする"""
+    return {short_pref(p.strip()) for p in re.split(r"[・/／、,\s]+", pref or "") if p.strip()}
+
+
 def short_channel(name: str) -> str:
     """「LitRider | ツーリングスポット×YZF-R6」→「LitRider」。区切りが無ければそのまま"""
     head = re.split(r"\s+-|[|｜【\[（(]", name or "")[0].strip()
@@ -113,7 +118,17 @@ def pick(news: dict, posted: set[str], drafted: set[int], max_n: int = MAX_PER_R
         seen.add(best["id"])
         out.append((v, best))
     out.sort(key=lambda vr: ((vr[1].get("scenery") or 0), vr[1].get("mentions") or 0), reverse=True)
-    return out[:max_n]
+    # 同じ実行で選ぶ道どうしも、都道府県を重ねない（12:00 と 13:00 が同じ県になるのを避ける）
+    chosen, used = [], set()
+    for v, r in out:
+        prefs = pref_set(r.get("prefecture"))
+        if prefs & used:
+            continue
+        chosen.append((v, r))
+        used |= prefs
+        if len(chosen) >= max_n:
+            break
+    return chosen
 
 
 # ---------------------------------------------------------------- 文面
@@ -304,6 +319,30 @@ def posted_names(key: str) -> set[str] | None:
     return names if ok else None
 
 
+def booked_prefs(key: str, when: datetime) -> set[str]:
+    """when と同じ日（日本時間）に Instagram・Threads で予約済みの紹介投稿の都道府県。見出し【道の名前（県）】から取る"""
+    try:
+        d = pe_get(key, "/posts", {"status": "scheduled", "limit": 100})
+    except HTTPError:
+        return set()
+    data = d.get("data", d)
+    items = data.get("posts", data) if isinstance(data, dict) else data
+    day, out = when.astimezone(JST).date(), set()
+    for p in items or []:
+        if not isinstance(p, dict) or not {ACCOUNTS["threads"], ACCOUNTS["instagram"]} & set(p.get("account_ids") or []):
+            continue
+        try:
+            at = datetime.fromisoformat((p.get("scheduled_for") or "").replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if at.tzinfo is None or at.astimezone(JST).date() != day:
+            continue
+        m = re.match(r"【.*（([^（）]+)）】", p.get("content") or "")
+        if m:
+            out |= pref_set(m.group(1))
+    return out
+
+
 def pe_upload(key: str, path: str, content_type: str, wait_s: int = 300) -> str:
     """ファイルを PostEverywhere に上げて media_id を返す（受け付け → 送信 → 完了 → 準備完了まで待つ）"""
     import urllib.request
@@ -474,7 +513,11 @@ def run(db_path: str, news_path: str, pe_key: str | None, gemini_key: str | None
     if posted is None:
         log("PostEverywhere の投稿一覧を確認できませんでした。手元の記録だけで重複を確かめます。")
         posted = set()
-    picks = pick(news, posted, drafted_roads(db), max_n, reserved=muse_reserved(post_time(now, 0)))
+    day_at = first_at or post_time(now, 0)
+    reserved = dict(muse_reserved(day_at))
+    if pe_key:   # 18:00 などの予約済みの紹介とも、同じ日に同じ県を重ねない
+        reserved["prefs"] = sorted(set(reserved.get("prefs", [])) | booked_prefs(pe_key, day_at))
+    picks = pick(news, posted, drafted_roads(db), max_n, reserved=reserved)
     if not picks:
         log("紹介する道はありません（基準に合う新着が無い、または紹介済み）。")
         return 0
